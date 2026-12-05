@@ -71,7 +71,7 @@ export function SlicePlayer({ event, accent, mock }: Props) {
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <div className="group relative aspect-video w-full overflow-hidden rounded-[12px] shadow-[0_0_0_0.5px_rgba(255,255,255,.14)]">
+      <div className="group relative aspect-video w-full overflow-hidden rounded-[12px] shadow-[0_0_0_0.5px_var(--sep)]">
         <FramePreview event={event} mock={mock} className="h-full w-full" />
         {playing && <div className="scan-line pointer-events-none absolute inset-x-0 top-0 z-20 h-8 bg-gradient-to-b from-white/10 to-transparent" />}
         <button onClick={toggle} aria-label={playing ? '暂停' : '播放'} className="absolute inset-0 z-20 flex items-center justify-center">
