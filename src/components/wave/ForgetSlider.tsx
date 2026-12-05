@@ -1,15 +1,19 @@
 import { Clock, Info } from 'lucide-react'
+import { useEffect } from 'react'
 import { FORGET_STOPS, hoursLabel } from '../../lib/forgetting'
 
 interface Props {
   pos: number
   hours: number
   onChange: (pos: number) => void
+  onDragChange: (dragging: boolean) => void
 }
 
 // 艾宾浩斯遗忘时间模拟滑块：拖动后未星标事件沿 R = exp(-t/S) 衰减，星标事件保持 100%
-export function ForgetSlider({ pos, hours, onChange }: Props) {
+export function ForgetSlider({ pos, hours, onChange, onDragChange }: Props) {
   const fill = (pos / (FORGET_STOPS.length - 1)) * 100
+  useEffect(() => () => onDragChange(false), [onDragChange])
+
   return (
     <div className="cc-forget w-[330px] max-w-full shrink-0 rounded-[14px] bg-fill px-4 py-3">
       <div className="flex items-center justify-between">
@@ -22,24 +26,25 @@ export function ForgetSlider({ pos, hours, onChange }: Props) {
         </span>
       </div>
       <div className="relative mt-3 h-6">
-        <div className="absolute left-0 right-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-track" />
-        <div
-          className="absolute left-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-accent"
-          style={{ width: `${fill}%` }}
-        />
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-[11px] top-1/2 h-1 -translate-y-1/2 rounded-full bg-track">
+          <div className="h-full rounded-full bg-accent" style={{ width: `${fill}%` }} />
+        </div>
         <input
           type="range"
           min={0}
           max={FORGET_STOPS.length - 1}
           step={0.01}
           value={pos}
-          onChange={(e) => onChange(Number(e.target.value))}
+          onChange={(e) => onChange(e.currentTarget.valueAsNumber)}
+          onPointerDown={(e) => {
+            if (!e.isPrimary || e.button !== 0) return
+            e.currentTarget.setPointerCapture(e.pointerId)
+            onDragChange(true)
+          }}
+          onLostPointerCapture={(e) => { if (e.isPrimary) onDragChange(false) }}
           aria-label="遗忘时间模拟"
-          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-        />
-        <div
-          className="pointer-events-none absolute top-1/2 h-[22px] w-[22px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,.3),0_0_0_0.5px_rgba(0,0,0,.1)]"
-          style={{ left: `${fill}%` }}
+          aria-valuetext={hoursLabel(hours)}
+          className="cc-forget-range absolute inset-0 h-full w-full cursor-pointer"
         />
       </div>
       <div className="mt-1.5 flex justify-between">

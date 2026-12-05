@@ -293,6 +293,26 @@ input[type='range'] {
 .cc-forget { box-shadow: none }
 .cc-forget > div:last-child { margin-top: 3px }
 .cc-forget > div:nth-child(2) { margin-top: 4px }
+.cc-forget-range { appearance: none; margin: 0; background: transparent; touch-action: none }
+.cc-forget-range::-webkit-slider-runnable-track { height: 22px; background: transparent }
+.cc-forget-range::-moz-range-track { height: 22px; background: transparent }
+.cc-forget-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 2px 6px rgba(0,0,0,.3), 0 0 0 .5px rgba(0,0,0,.1);
+}
+.cc-forget-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 2px 6px rgba(0,0,0,.3), 0 0 0 .5px rgba(0,0,0,.1);
+}
 .cc-timeline-head p { color: rgb(var(--label-c) / 0.6) }
 .dark .cc-timeline-head p { color: #98a5b6 }
 .cc-sky-panel {

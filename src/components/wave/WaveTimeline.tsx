@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { MemoryEvent } from '../../types'
 import { useSize } from '../../lib/useSize'
-import { useEasedList } from '../../lib/useEased'
 import { areaPath, smoothPath, type Pt } from '../../lib/wave'
 import { pct, recordingTime, shortTime, timeToSec } from '../../lib/time'
 import { C, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
@@ -45,7 +44,6 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
     if (b.recorded_at !== undefined) return -1
     return timeToSec(a.time) - timeToSec(b.time)
   }), [events])
-  const strengths = useEasedList(sorted.map((e) => e.memory_strength))
   const left = w < 480 ? 48 : 52
   const right = Math.max(left + 28, w - 11)
   const start = left + 10
@@ -71,7 +69,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
     const x = xs[i]
     const begin = i ? (xs[i - 1] + x) / 2 : left
     const finish = i + 1 < xs.length ? (x + xs[i + 1]) / 2 : right
-    return { event, x, begin, finish, y: peakBase - peakHeight * clamp(strengths[i] ?? event.memory_strength, 0, 1) }
+    return { event, x, begin, finish, y: peakBase - peakHeight * clamp(event.memory_strength, 0, 1) }
   })
 
   // 每个事件占据自己的时间格，只有波峰高度编码实测值（记忆强度）

@@ -36,6 +36,10 @@ export default function App() {
   const sleep = useConsolidate(context, push)
   const hint = useHint(ev.selectedId, context)
   const lastHardwareDecayRef = useRef<number | null>(null)
+  const forgetDragging = useRef(false)
+  const onForgetDragChange = useCallback((dragging: boolean) => {
+    forgetDragging.current = dragging
+  }, [])
   const lastHardwareSeqRef = useRef<number | null>(null)
   const sleepRef = useRef(sleep)
   sleepRef.current = sleep
@@ -70,13 +74,11 @@ export default function App() {
       try {
         const snap = await api.hardwareSync(ev.sessionId ?? undefined)
         if (cancelled) return
-        const prevDecay = lastHardwareDecayRef.current
-        if (prevDecay === null) {
-          lastHardwareDecayRef.current = snap.status.decay_step
-          if (snap.status.decay_step > 0) setForgetPos(decayStepToForgetPos(snap.status.decay_step))
-        } else if (snap.status.decay_step !== prevDecay) {
-          lastHardwareDecayRef.current = snap.status.decay_step
-          setForgetPos(decayStepToForgetPos(snap.status.decay_step))
+        const decay = snap.status.decay_step
+        const prevDecay = lastHardwareDecayRef.current ?? 0
+        lastHardwareDecayRef.current = decay
+        if (decay !== prevDecay && !forgetDragging.current) {
+          setForgetPos(decayStepToForgetPos(decay))
         }
 
         const prevSeq = lastHardwareSeqRef.current
@@ -244,7 +246,7 @@ export default function App() {
                     </p>
                     <WaveLegend />
                   </div>
-                  <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} />
+                  <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
                 </div>
                 <div className="cc-wave-plot min-h-0 flex-1">
                   {ev.loading ? (
