@@ -24,7 +24,7 @@ export function GraphCard({ event, onJump, onClose }: Props) {
           {event.is_starred && <Star size={11} className="fill-violetx text-violetx" />}
           <span className="ml-auto tabular-nums text-label2">强度 {pct(event.memory_strength)}</span>
         </div>
-        <div className="mt-1 truncate text-[14px] font-semibold text-label">{event.window_title}</div>
+        <div className="mt-1 line-clamp-2 text-[14px] font-semibold leading-snug text-label">{event.window_title}</div>
         <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-label2">{event.summary}</p>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {event.keywords.slice(0, 5).map((k) => (

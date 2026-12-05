@@ -6,6 +6,7 @@ import { useSize } from '../../lib/useSize'
 import { GraphCard } from './GraphCard'
 import { CHART_SIZE, initialChartPosition, type SimNode } from './useForceLayout'
 import { HOME_ORBIT, dragPosition, memoryPosition, projectPoint, rotateOrbit, type Vec3 } from './atlasSpace'
+import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
 
 interface Props {
   graph: GraphData
@@ -60,6 +61,17 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
     node, event: byId.get(node.id)!, point: projectPoint(edits.get(node.id) ?? world, view.orbit, cx, cy, radius, view.zoom),
   })).sort((a, b) => a.point.z - b.point.z)
   const projected = new Map(stars.map(star => [star.node.id, star.point]))
+  const labelSize = w < 600 ? 11 : 12
+  const labels = placeStarLabels(stars.map(({ node, event, point }) => ({
+    ...point, id: node.id, text: node.label, radius: (3.6 + 3.2 * clamp(event.memory_strength, 0, 1) + 4) * clamp(point.scale, .64, 1.6),
+    priority: node.id === selectedId ? 4 : node.id === hoverId ? 3 : event.is_starred ? 2 :
+      event.salience_score >= (w < 600 ? .9 : .78) ? 1 + event.salience_score : 0,
+  })), labelSize, { left: 6, right: w - 6, top: 6, bottom: h - 8 })
+  const links = graph.edges.flatMap(edge => {
+    const a = projected.get(edge.source), b = projected.get(edge.target)
+    if (!a || !b) return []
+    return [{ edge, a, b, hot: focusId === edge.source || focusId === edge.target }]
+  }).sort((a, b) => Number(a.hot) - Number(b.hot) || a.a.z + a.b.z - b.a.z - b.b.z)
   const neighbors = new Set<number>()
   graph.edges.forEach(edge => {
     if (edge.source === focusId) neighbors.add(edge.target)
@@ -177,26 +189,21 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
           <circle cx={cx} cy={cy} r={radius} strokeWidth="1" strokeOpacity=".16" />
           <path d={`M${cx-7},${cy}h14 M${cx},${cy-7}v14`} strokeWidth="1" strokeOpacity=".3" />
         </g>
-        {graph.edges.map(edge => {
-          const a = projected.get(edge.source), b = projected.get(edge.target)
-          if (!a || !b) return null
+        {links.map(({ edge, a, b, hot }) => {
           const shared = edge.kind === 'keyword'
-          const hot = focusId === edge.source || focusId === edge.target
           const opacity = hot ? .98 : focusId !== undefined ? .16 : clamp(.67 + (a.z + b.z) * .14, .36, .88)
           return <g key={`${edge.source}-${edge.target}-${edge.kind}`}>
             <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={shared ? C.cyan : C.coral} strokeOpacity={opacity}
-              strokeWidth={hot ? 1.65 : 1} strokeDasharray={shared ? undefined : '5 4'} />
+              strokeWidth={hot ? 1.75 : clamp(1.05 + (a.z + b.z) * .12, .75, 1.45)} strokeDasharray={shared ? undefined : '5 4'} />
             <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth="10"
               onPointerEnter={e => { if (e.pointerType !== 'touch' && !contacts.current.size) setEdgeHint(edge.label) }} onPointerLeave={() => setEdgeHint('')} />
           </g>
         })}
         {stars.map(({ node, point, event }) => {
           const active = node.id === focusId || node.id === selectedId
-          const label = active || event.is_starred || event.salience_score >= (w < 600 ? .9 : .78)
+          const label = labels.get(node.id)
           const core = (3.6 + 3.2 * clamp(event.memory_strength, 0, 1)) * clamp(point.scale, .64, 1.6)
           const color = event.is_starred ? C.violet : APP_COLOR[event.app]
-          const left = point.x > w * .74
-          const textX = (left ? -1 : 1) * (core + 7)
           return <g key={node.id} data-event-id={node.id} className="cc-memory-star" transform={`translate(${point.x} ${point.y})`}
             tabIndex={0} role="button" aria-label={`${event.time}，${node.label}，${event.app}`} aria-pressed={selectedId === node.id}
             opacity={focusId !== undefined && !active && !neighbors.has(node.id) ? .45 : clamp(.91 + point.z * .16, .67, 1)}
@@ -208,7 +215,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
             <g pointerEvents="none">
               <circle r={core} fill={color} stroke="var(--mat)" strokeWidth="1.5" />
               {active && <circle r={core + 4} fill="none" stroke={color} strokeOpacity=".7" strokeWidth="1.4" />}
-              {label && <text className="cc-sky-label" x={textX} y={-core-4} textAnchor={left ? 'end' : 'start'} fontSize={w < 600 ? 11 : 12}>{node.label}</text>}
+              {label && <text className="cc-sky-label" x={label.x - point.x} y={label.y - point.y} fontFamily={STAR_LABEL_FONT} fontSize={labelSize}>{node.label}</text>}
             </g>
           </g>
         })}

@@ -19,7 +19,7 @@ export function rotateOrbit(q: Orbit, dx: number, dy: number, sensitivity: numbe
   return { x: x / norm, y: y / norm, z: z / norm, w: w / norm }
 }
 
-function rotate(v: Vec3, q: Orbit): Vec3 {
+export function rotate(v: Vec3, q: Orbit): Vec3 {
   const tx = 2 * (q.y * v.z - q.z * v.y)
   const ty = 2 * (q.z * v.x - q.x * v.z)
   const tz = 2 * (q.x * v.y - q.y * v.x)
