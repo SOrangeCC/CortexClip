@@ -4,7 +4,7 @@ import { LIVE_POOL } from '../data/livePool'
 import { buildConsolidation } from '../lib/consolidate'
 import { buildGraph } from '../lib/graph'
 import { localRecall } from '../lib/recall'
-import { minutesBetween, secToTime, timeToSec } from '../lib/time'
+import { localClock, minutesBetween } from '../lib/time'
 
 // 本地模拟后端：与 FastAPI 契约一一对应，状态保存在内存中
 let store: MemoryEvent[] = cloneGolden()
@@ -71,24 +71,23 @@ export const mockBackend = {
     }
   },
 
-  appendLive(): MemoryEvent[] {
+  appendLive(recordedAt = Date.now()): MemoryEvent[] {
     const tpl = LIVE_POOL[liveCursor++ % LIVE_POOL.length]
-    const last = store.length ? Math.max(...store.map((e) => timeToSec(e.time))) : timeToSec('10:28:41')
     store.push({
       ...tpl,
       keywords: [...tpl.keywords],
       asr: tpl.asr.map((a) => ({ ...a })),
       breakdown: { ...tpl.breakdown },
       event_id: nextId++,
-      time: secToTime(last + 95),
+      time: localClock(recordedAt),
+      recorded_at: recordedAt,
     })
     return snapshot()
   },
 
-  // 一键遗忘：物理删除时间轴最末的 count 条事件
+  // 移除最近加入的模拟事件，午夜之后加入的事件仍排在最后。
   forgetRecent(count: number): number[] {
-    const sorted = [...store].sort((a, b) => timeToSec(a.time) - timeToSec(b.time))
-    const gone = sorted.slice(-count).map((e) => e.event_id)
+    const gone = store.slice(Math.max(0, store.length - count)).map((e) => e.event_id)
     store = store.filter((e) => !gone.includes(e.event_id))
     return gone
   },

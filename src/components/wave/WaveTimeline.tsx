@@ -3,7 +3,7 @@ import type { MemoryEvent } from '../../types'
 import { useSize } from '../../lib/useSize'
 import { useEasedList } from '../../lib/useEased'
 import { areaPath, smoothPath, type Pt } from '../../lib/wave'
-import { pct, shortTime, timeToSec } from '../../lib/time'
+import { pct, recordingTime, shortTime, timeToSec } from '../../lib/time'
 import { C, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
 
 interface Props {
@@ -39,21 +39,34 @@ export function WaveLegend() {
 export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const [hoverId, setHoverId] = useState<number | null>(null)
-  const sorted = useMemo(() => [...events].sort((a, b) => timeToSec(a.time) - timeToSec(b.time)), [events])
+  const sorted = useMemo(() => [...events].sort((a, b) => {
+    if (a.recorded_at !== undefined && b.recorded_at !== undefined) return a.recorded_at - b.recorded_at
+    if (a.recorded_at !== undefined) return 1
+    if (b.recorded_at !== undefined) return -1
+    return timeToSec(a.time) - timeToSec(b.time)
+  }), [events])
   const strengths = useEasedList(sorted.map((e) => e.memory_strength))
   const left = w < 480 ? 48 : 52
   const right = Math.max(left + 28, w - 11)
   const start = left + 10
   const end = right - 10
   const span = Math.max(1, end - start)
-  const firstTime = sorted.length ? timeToSec(sorted[0].time) : 0
-  const timeRange = sorted.length ? timeToSec(sorted[sorted.length - 1].time) - firstTime : 0
+  const firstCapture = sorted.find((event) => event.recorded_at !== undefined)?.recorded_at
+  const lastSampleTime = sorted.reduce((last, event) => (
+    event.recorded_at === undefined ? Math.max(last, timeToSec(event.time)) : last
+  ), 0)
+  const eventTime = (event: MemoryEvent) =>
+    event.recorded_at !== undefined && firstCapture !== undefined
+      ? (lastSampleTime ? lastSampleTime + 95 : 0) + (event.recorded_at - firstCapture) / 1000
+      : timeToSec(event.time)
+  const firstTime = sorted.length ? eventTime(sorted[0]) : 0
+  const timeRange = sorted.length ? eventTime(sorted[sorted.length - 1]) - firstTime : 0
   const axisY = Math.max(72, h - 23)
   const peakBase = axisY * 0.46
   const peakHeight = Math.max(12, peakBase - 11)
   const salienceY = axisY * 0.66
   const speechY = axisY * 0.96
-  const xs = sorted.map((e) => (timeRange ? start + ((timeToSec(e.time) - firstTime) / timeRange) * span : (start + end) / 2))
+  const xs = sorted.map((e) => (timeRange ? start + ((eventTime(e) - firstTime) / timeRange) * span : (start + end) / 2))
   const anchors = sorted.map((event, i) => {
     const x = xs[i]
     const begin = i ? (xs[i - 1] + x) / 2 : left
@@ -128,7 +141,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
                 role="button"
                 tabIndex={0}
                 aria-pressed={event.event_id === selectedId}
-                aria-label={`${event.time}，${KIND_LABEL[event.kind]}，记忆强度 ${pct(event.memory_strength)}`}
+                aria-label={`${recordingTime(event)}，${KIND_LABEL[event.kind]}，记忆强度 ${pct(event.memory_strength)}`}
                 className="cc-wave-event"
                 onClick={() => onSelect(event.event_id)}
                 onKeyDown={(e) => {
@@ -164,7 +177,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
           style={{ left: clamp(hover.x - 120, 0, Math.max(0, w - 240)), top: clamp(hover.y + 14, 0, Math.max(0, h - 104)) }}
         >
           <div className="flex items-center justify-between text-[11px]">
-            <span className="tabular-nums text-label2">{hover.event.time}</span>
+            <span className="tabular-nums text-label2">{recordingTime(hover.event)}</span>
             <span className="rounded-full px-2 py-px text-[10.5px]" style={{ color: eventColor(hover.event), background: `${eventColor(hover.event)}26` }}>
               {KIND_LABEL[hover.event.kind]}
             </span>

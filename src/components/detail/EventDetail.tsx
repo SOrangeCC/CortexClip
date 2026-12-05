@@ -1,7 +1,7 @@
 import { Clock, Sparkles, Star, Tag } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import { C, KIND_LABEL, eventColor, eventToneName } from '../../lib/theme'
-import { pct } from '../../lib/time'
+import { pct, recordingTime } from '../../lib/time'
 import { ExportPanel } from './ExportPanel'
 import { SalienceBars } from './SalienceBars'
 import { SlicePlayer } from './SlicePlayer'
@@ -39,7 +39,7 @@ export function EventDetail({ mock, event, liveSessionId, exportAllowed, onToggl
             <span className="text-[12px] text-label2">{KIND_LABEL[event.kind]}</span>
             <span className="ml-auto flex items-center gap-1 text-[12px] tabular-nums text-label2">
               <Clock size={12} strokeWidth={1.8} />
-              {mock && '2026-05-16 '}{event.time}
+              {mock && event.recorded_at === undefined ? '2026-05-16 ' : ''}{recordingTime(event)}
             </span>
           </div>
           <h2 className="mt-1.5 text-[15px] font-semibold leading-snug text-label">{event.window_title}</h2>

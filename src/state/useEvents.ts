@@ -3,7 +3,7 @@ import type { CaptureExclusions, CaptureSession, MemoryEvent, RecordState, Recor
 import { api, ApiError, apiErrorMessage } from '../api/client'
 import { computeAttention } from '../lib/attention'
 import { applyForgetting, hoursAt } from '../lib/forgetting'
-import { shortTime, timeToSec } from '../lib/time'
+import { shortTime } from '../lib/time'
 import { HIGH_SALIENCE } from '../lib/theme'
 import type { Notify } from './useToasts'
 
@@ -53,9 +53,11 @@ export function useEvents(notify: Notify, mock: boolean) {
   const [recordBusy, setRecordBusy] = useState(false)
   const [forgetBusy, setForgetBusy] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const [clockRunning, setClockRunning] = useState(false)
   const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
   const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
   const recordStateRef = useRef<RecordState>('idle')
+  const clock = useRef<{ startedAt: number; stoppedAt: number | null } | null>(null)
   const operation = useRef(false)
   const loadVersion = useRef(0)
   const flashTimer = useRef<number | undefined>(undefined)
@@ -65,10 +67,41 @@ export function useEvents(notify: Notify, mock: boolean) {
   selection.current = { mock, sessionId }
   const current = useCallback((requested: string | null, requestedMock = false) =>
     selection.current.mock === requestedMock && selection.current.sessionId === requested, [])
+
+  const startClock = useCallback((startedAt: number) => {
+    clock.current = { startedAt, stoppedAt: null }
+    setElapsed(0)
+    setClockRunning(true)
+  }, [])
+
+  const stopClock = useCallback((stoppedAt = performance.now()) => {
+    const run = clock.current
+    if (run && run.stoppedAt === null) {
+      run.stoppedAt = stoppedAt
+      setElapsed(Math.floor((stoppedAt - run.startedAt) / 1000))
+    }
+    setClockRunning(false)
+  }, [])
+
+  const resetClock = useCallback(() => {
+    clock.current = null
+    setClockRunning(false)
+    setElapsed(0)
+  }, [])
+
   const updateState = useCallback((state: RecordState) => {
     recordStateRef.current = state
     setRecordState(state)
-  }, [])
+    if (state === 'recording') {
+      if (clock.current === null) startClock(performance.now())
+      else {
+        clock.current.stoppedAt = null
+        setClockRunning(true)
+      }
+    } else {
+      stopClock()
+    }
+  }, [startClock, stopClock])
 
   const hours = hoursAt(forgetPos)
   const events = useMemo(() => applyForgetting(raw, hours), [raw, hours])
@@ -104,10 +137,10 @@ export function useEvents(notify: Notify, mock: boolean) {
     setSelectedId(null)
     showEvents([])
     setFlashId(null)
-    setElapsed(0)
+    resetClock()
     setLoadError('')
     updateState('idle')
-  }, [showEvents, updateState])
+  }, [resetClock, showEvents, updateState])
 
   const reload = useCallback(async (preferred?: string | null) => {
     const version = ++loadVersion.current
@@ -195,10 +228,18 @@ export function useEvents(notify: Notify, mock: boolean) {
   }
 
   useEffect(() => {
-    if (recordState !== 'recording') return
-    const timer = window.setInterval(() => setElapsed((value) => value + 1), 1000)
-    return () => window.clearInterval(timer)
-  }, [recordState])
+    if (!clockRunning) return
+    let timer: number
+    const tick = () => {
+      const run = clock.current
+      if (!run || run.stoppedAt !== null) return
+      const milliseconds = Math.max(0, performance.now() - run.startedAt)
+      setElapsed(Math.floor(milliseconds / 1000))
+      timer = window.setTimeout(tick, 1000 - (milliseconds % 1000))
+    }
+    tick()
+    return () => window.clearTimeout(timer)
+  }, [clockRunning])
 
   useEffect(() => {
     if (!mock || recordState !== 'recording') return
@@ -230,7 +271,6 @@ export function useEvents(notify: Notify, mock: boolean) {
         if (cancelled || !current(sessionId) || operation.current) return
         updateState(status.state)
         if (!isActive(status.state)) {
-          if (status.capture) setElapsed(Math.round(status.capture.elapsed_seconds))
           if (status.state === 'stopped') {
             const warning = [...(status.capture?.warnings ?? []), ...(status.warnings ?? [])][0]
             notify(warning ? 'warn' : 'success', warning ? '录制已结束。' + warning : '录制已结束，记忆索引已更新')
@@ -262,10 +302,15 @@ export function useEvents(notify: Notify, mock: boolean) {
   }, [current, mock, notify, recordState, sessionId, showEvents, updateState])
 
   const toggleRecording = async () => {
+    const clickedAt = performance.now()
     if (operation.current || recordState === 'stopping' || recordState === 'indexing') return
     const stop = recordState === 'recording'
     if (mock) {
-      if (!stop) setElapsed(0)
+      if (stop) stopClock(clickedAt)
+      else {
+        startClock(clickedAt)
+        showEvents(api.mockRecordTick(Date.now()), true)
+      }
       updateState(stop ? 'stopped' : 'recording')
       notify('info', stop ? '已停止模拟录制' : '已开始模拟录制')
       return
@@ -275,7 +320,8 @@ export function useEvents(notify: Notify, mock: boolean) {
     setRecordBusy(true)
     const id = sessionId ?? newSessionId()
     if (!sessionId) changeSession(id)
-    if (!stop) setElapsed(0)
+    if (stop) stopClock(clickedAt)
+    else startClock(clickedAt)
     try {
       const status = stop
         ? await api.stopRecord(id)
@@ -287,9 +333,14 @@ export function useEvents(notify: Notify, mock: boolean) {
     } catch (error) {
       if (current(id)) {
         // A timed-out request may already have reached the recorder.
-        if (!(error instanceof ApiError)) {
-          updateState(stop ? 'recording' : 'stopping')
-        }
+        if (!(error instanceof ApiError) && !stop) {
+          recordStateRef.current = 'stopping'
+          setRecordState('stopping')
+        } else if (stop) {
+          // Resume on an explicit rejection. For an uncertain result the
+          // status poll will resume only if recording is still active.
+          if (error instanceof ApiError) updateState('recording')
+        } else stopClock()
         notify('error', apiErrorMessage(error))
       }
     } finally {
@@ -308,7 +359,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     if (operation.current || isActive(recordStateRef.current)) return
     if (mock) {
       const list = rawRef.current
-      const count = list.slice().sort((a, b) => timeToSec(a.time) - timeToSec(b.time)).slice(-2).length
+      const count = Math.min(2, list.length)
       if (!count) return notify('info', '时间轴为空')
       const removed = api.mockForgetRecent(count)
       showEvents(list.filter((event) => !removed.includes(event.event_id)))

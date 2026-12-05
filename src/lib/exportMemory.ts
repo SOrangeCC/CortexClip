@@ -1,5 +1,5 @@
 import type { MemoryEvent } from '../types'
-import { mmss, secToTime, timeToSec } from './time'
+import { mmss, recordingTime, secToTime, timeToSec } from './time'
 import { KIND_LABEL } from './theme'
 
 export interface ExportFile {
@@ -24,7 +24,7 @@ export function buildMarkdown(e: MemoryEvent): string {
   return [
     `# 记忆回顾 · ${KIND_LABEL[e.kind]}`,
     '',
-    `- 时间：2026-05-16 ${e.time}`,
+    `- 时间：${e.recorded_at === undefined ? '2026-05-16 ' : ''}${recordingTime(e)}`,
     `- 应用：${e.app}`,
     `- 窗口：${e.window_title}`,
     `- 片段时长：${mmss(e.duration)}`,

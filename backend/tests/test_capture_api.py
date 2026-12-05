@@ -2,6 +2,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -94,10 +95,12 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert status == 200
     assert headers["X-Cortex-Session"] == directory.name
     old, recent = events
-    assert set(recent) == {"event_id", "time", "app", "window_title", "kind", "summary",
+    assert set(recent) == {"event_id", "time", "recorded_at", "app", "window_title", "kind", "summary",
                           "keywords", "salience_score", "memory_strength", "base_strength",
                           "is_starred", "duration", "frame_path", "asr", "breakdown", "category"}
     assert recent["asr"][0]["t"] == recent["time"]
+    assert old["recorded_at"] == ORIGIN
+    assert recent["recorded_at"] == ORIGIN + 309_000
     _, browser_headers, browser_events = client("GET", route + "/timeline",
                                               headers={"Origin": "http://127.0.0.1:5173"})
     assert browser_headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:5173"
@@ -107,7 +110,10 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     frame_route = "/api/" + recent["frame_path"].split("/api/", 1)[1]
     assert client("GET", frame_route)[1].get_content_type() == "image/jpeg"
     assert client("GET", route + "/frames/memory.db")[0] == 404
-    assert client("POST", route + "/recall", {"query": "CUDA error"})[2]["hits"][0]["event_id"] == 2
+    recall = client("POST", route + "/recall", {"query": "CUDA error"})[2]
+    assert recall["hits"][0]["event_id"] == 2
+    actual_time = datetime.fromtimestamp(recent["recorded_at"] / 1000).strftime("%Y-%m-%d %H:%M:%S")
+    assert actual_time in recall["answer"]
     assert {node["id"] for node in client("GET", route + "/graph")[2]["nodes"]} == {1, 2}
     stats = client("POST", route + "/consolidate", {})[2]["compression_stats"]
     assert stats == {"raw_frames": 3, "memories": 2, "ratio": 2 / 3, "redundancy_percent": 33.3}

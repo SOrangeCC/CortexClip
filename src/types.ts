@@ -35,6 +35,7 @@ export interface AsrLine {
 export interface MemoryEvent {
   event_id: number
   time: string
+  recorded_at?: number
   app: AppKey
   window_title: string
   kind: EventKind

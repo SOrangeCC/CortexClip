@@ -5,7 +5,7 @@
 import { ArrowRight, FileText, Star, X } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import { APP_COLOR, KIND_LABEL, eventToneName } from '../../lib/theme'
-import { pct } from '../../lib/time'
+import { pct, recordingTime } from '../../lib/time'
 import { SolidStar } from './SolidStar'
 import type { Orbit } from './atlasSpace'
 import './solid-star.css'
@@ -24,7 +24,7 @@ export function GraphCard({ event, orbit, onJump, onClose }: GraphCardProps) {
       <div className="cc-node-card-inner">
         <header className="cc-node-card-header">
           <span><FileText size={13} aria-hidden="true" />{kind}</span>
-          <time>{event.time}</time>
+          <time>{recordingTime(event)}</time>
           <button type="button" onClick={onClose} aria-label="关闭记忆卡"><X size={16} /></button>
         </header>
         <div className="cc-node-card-body" key={event.event_id}>

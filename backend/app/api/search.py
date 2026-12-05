@@ -1,6 +1,7 @@
 """Read-side memory algorithms ported from the frontend."""
 
 import re
+from datetime import datetime
 from collections import defaultdict
 from itertools import pairwise
 
@@ -56,6 +57,12 @@ def _evidence(event: dict) -> str:
                      *(row["text"] for row in event["asr"])])
 
 
+def _recorded_time(event: dict) -> str:
+    if (timestamp := event.get("recorded_at")) is None:
+        return event["time"]
+    return datetime.fromtimestamp(timestamp / 1000).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def recall(query: str, events: list[dict]) -> dict:
     normalized = _norm(query)
     if not normalized:
@@ -92,11 +99,11 @@ def recall(query: str, events: list[dict]) -> dict:
             for score, event, matched in picked]
     best = picked[0][1]
     speech = " ".join(row["text"] for row in best["asr"])
-    answer = f'最相关的是 {best["time"]} 在「{best["app"]}」的「{best["window_title"]}」：{best["summary"]}'
+    answer = f'最相关的是 {_recorded_time(best)} 在「{best["app"]}」的「{best["window_title"]}」：{best["summary"]}'
     if speech:
         answer += f" 语音记录：{speech[:300]}"
     if len(picked) > 1:
-        answer += " 另外还有 " + "、".join(event["time"] for _, event, _ in picked[1:]) + " 的相关记忆。"
+        answer += " 另外还有 " + "、".join(_recorded_time(event) for _, event, _ in picked[1:]) + " 的相关记忆。"
     return {"answer": answer, "hits": hits}
 
 
@@ -135,7 +142,7 @@ def _keywords(event: dict) -> set[str]:
 def consolidate(events: list[dict], raw_frames: int) -> dict:
     chosen = sorted(events, key=lambda e: e["salience_score"] + e["is_starred"], reverse=True)[:8]
     chosen_ids = {e["event_id"] for e in chosen}
-    storyline = [dict(event_id=e["event_id"], time=e["time"], title=e["window_title"] or e["app"],
+    storyline = [dict(event_id=e["event_id"], time=_recorded_time(e), title=e["window_title"] or e["app"],
                       detail=e["summary"]) for e in events if e["event_id"] in chosen_ids]
     todos = []
     for event in events:
@@ -166,6 +173,6 @@ def hint(events: list[dict], current_id: int) -> dict:
         value = len(shared) / len(terms | candidate)
         if value >= 0.5 and value >= result["similarity"]:
             result = dict(triggered=True, related_event_id=event["event_id"], similarity=value,
-                          message=f'既视感唤醒：{event["time"]} 在「{event["app"]}」记录了相似内容，'
+                          message=f'既视感唤醒：{_recorded_time(event)} 在「{event["app"]}」记录了相似内容，'
                                   f'共同关键词 {"、".join(sorted(shared)[:3])}。')
     return result

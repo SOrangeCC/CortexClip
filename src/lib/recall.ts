@@ -1,5 +1,5 @@
 import type { MemoryEvent, RecallHit, RecallResult } from '../types'
-import { shortTime } from './time'
+import { recordingTime } from './time'
 
 const STOP = new Set('的了我在看哪个什么怎么吗吧呢啊是有和把被给让对于到之前刚才一下帮找回里提到'.split(''))
 const CJK = /[一-鿿]/
@@ -140,9 +140,9 @@ export function localRecall(query: string, events: MemoryEvent[]): RecallResult 
   }))
   const best = picked[0].e
   const others = present(events, picked.slice(1).map((s) => s.e.event_id))
-  const tail = others.length ? `另外还有 ${others.map((o) => shortTime(o.time)).join('、')} 的 ${others.length} 条相关记忆。` : ''
+  const tail = others.length ? `另外还有 ${others.map(recordingTime).join('、')} 的 ${others.length} 条相关记忆。` : ''
   return {
-    answer: `最相关的是 ${shortTime(best.time)} 在「${best.app}」的「${best.window_title}」：${best.summary}${tail}`,
+    answer: `最相关的是 ${recordingTime(best)} 在「${best.app}」的「${best.window_title}」：${best.summary}${tail}`,
     hits,
   }
 }

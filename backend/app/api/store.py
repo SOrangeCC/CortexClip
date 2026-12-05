@@ -144,7 +144,8 @@ class SessionReader:
         speech = self.index.asr_segments_for(keyframe, columns=asr_columns, session_start_ms=start_ms)
         asr = [{"t": max(0, (milliseconds - timestamp) / 1000) if player_offsets else local_time(milliseconds),
                 "text": text} for milliseconds, text in speech]
-        return dict(event_id=row["event_id"], time=local_time(timestamp), app=app, window_title=title,
+        return dict(event_id=row["event_id"], time=local_time(timestamp), recorded_at=timestamp,
+                    app=app, window_title=title,
                     kind=kind, summary=summary, keywords=keywords, salience_score=salience,
                     memory_strength=1.0 if starred else base, base_strength=base, is_starred=starred,
                     duration=max(3, min(120, round((next_ms - timestamp) / 1000))), frame_path=frame_url,

@@ -11,7 +11,7 @@ import type {
   RecordStatus,
   StarResult,
 } from '../types'
-import { timeToSec } from '../lib/time'
+import { localClock, timeToSec } from '../lib/time'
 import { mockBackend } from './mockBackend'
 
 export const apiConfig = { BASE_URL: 'http://127.0.0.1:8000' }
@@ -80,7 +80,6 @@ type TimelineEvent = Omit<Partial<MemoryEvent>, 'frame_path' | 'asr'> & {
 }
 
 const normalize = (raw: TimelineEvent): MemoryEvent => ({
-  time: '00:00:00',
   app: '桌面',
   window_title: '',
   kind: 'idle',
@@ -94,6 +93,7 @@ const normalize = (raw: TimelineEvent): MemoryEvent => ({
   breakdown: { visual: 0.3, speech: 0.3, semantic: 0.3 },
   category: 'doc',
   ...raw,
+  time: raw.recorded_at === undefined ? raw.time ?? '00:00:00' : localClock(raw.recorded_at),
   frame_path: raw.frame_path ?? '',
   asr: (raw.asr ?? []).map(({ t, text }) => ({
     t: typeof t === 'number' && Number.isFinite(t) ? Math.max(0, t)
@@ -111,7 +111,7 @@ export const api = {
   sessions: () => http<CaptureSession[]>('/api/sessions'),
   timeline: fetchTimeline,
   mockTimeline: () => mockBackend.timeline(),
-  mockRecordTick: () => mockBackend.appendLive(),
+  mockRecordTick: (recordedAt?: number) => mockBackend.appendLive(recordedAt),
   mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
   recall: (context: MemoryContext, text: string) => query(
