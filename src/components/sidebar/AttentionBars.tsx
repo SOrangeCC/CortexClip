@@ -10,10 +10,10 @@ interface Props {
 export function AttentionBars({ items }: Props) {
   const eased = useEasedList(items.map((i) => i.value), 700)
   return (
-    <div className="glass rounded-xl p-3.5">
+    <div className="glass rounded-2xl p-3.5">
       <div className="mb-2.5 flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-200">
-          <TrendingUp size={13} className="text-cyanx" />
+        <span className="flex items-center gap-1.5 text-[12px] font-medium text-slate-100">
+          <TrendingUp size={13} strokeWidth={1.8} className="text-slate-400" />
           个人注意力偏好
         </span>
         <span className="text-[10px] text-slate-500">随星标实时更新</span>
@@ -28,15 +28,8 @@ export function AttentionBars({ items }: Props) {
                 <span className="text-slate-400">{Math.round(eased[i] ?? it.value)}%</span>
               </span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${eased[i] ?? it.value}%`,
-                  background: `linear-gradient(90deg, ${it.color}55, ${it.color})`,
-                  boxShadow: `0 0 8px ${it.color}77`,
-                }}
-              />
+            <div className="h-[5px] overflow-hidden rounded-full bg-black/25">
+              <div className="h-full rounded-full" style={{ width: `${eased[i] ?? it.value}%`, background: it.color }} />
             </div>
           </div>
         ))}

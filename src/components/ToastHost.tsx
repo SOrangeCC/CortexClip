@@ -21,12 +21,11 @@ export function ToastHost({ toasts, onDismiss }: Props) {
         return (
           <div
             key={t.id}
-            className="glass-strong animate-fadeUp pointer-events-auto flex max-w-[520px] items-start gap-2.5 rounded-xl px-3.5 py-2.5"
-            style={{ borderColor: `${color}66`, boxShadow: `0 0 24px ${color}33` }}
+            className="glass-strong animate-fadeUp pointer-events-auto flex max-w-[520px] items-start gap-2.5 rounded-full px-4 py-2.5"
           >
-            <Icon size={15} className="mt-0.5 shrink-0" style={{ color }} />
+            <Icon size={15} className="mt-0.5 shrink-0" style={{ color }} strokeWidth={2} />
             <span className="text-[12.5px] leading-snug text-slate-100">{t.text}</span>
-            <button onClick={() => onDismiss(t.id)} aria-label="关闭通知" className="shrink-0 rounded p-0.5 text-slate-500 hover:text-slate-200">
+            <button onClick={() => onDismiss(t.id)} aria-label="关闭通知" className="shrink-0 rounded-full p-0.5 text-slate-400 hover:text-slate-100">
               <X size={12} />
             </button>
           </div>

@@ -28,14 +28,10 @@ export function SalienceBars({ breakdown, total, color }: Props) {
               <span className="text-slate-300">{r.label}</span>
               <span className="font-mono text-slate-400">{Math.round(breakdown[r.key] * 100)}%</span>
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/10">
+            <div className="h-[5px] overflow-hidden rounded-full bg-black/25">
               <div
                 className="h-full rounded-full transition-all duration-700"
-                style={{
-                  width: `${Math.round(breakdown[r.key] * 100)}%`,
-                  background: `linear-gradient(90deg, ${color}66, ${color})`,
-                  boxShadow: `0 0 8px ${color}88`,
-                }}
+                style={{ width: `${Math.round(breakdown[r.key] * 100)}%`, background: color }}
               />
             </div>
           </div>

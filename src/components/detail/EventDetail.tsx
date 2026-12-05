@@ -24,13 +24,13 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
   const starred = event.is_starred
 
   return (
-    <div key={event.event_id} className="glass animate-fadeUp grid h-full min-h-0 grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-4 rounded-xl p-3.5">
+    <div key={event.event_id} className="glass animate-fadeUp grid h-full min-h-0 grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-4 rounded-2xl p-3.5">
       <SlicePlayer event={event} accent={color} />
 
       <div className="scroll-thin flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md px-2 py-0.5 text-[10.5px] font-semibold" style={{ color, background: `${color}1f`, border: `1px solid ${color}55` }}>
+            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium" style={{ color, background: `${color}26` }}>
               {eventToneName(event)}
             </span>
             <span className="text-[11px] text-slate-500">{KIND_LABEL[event.kind]}</span>
@@ -43,9 +43,9 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
           <div className="mt-0.5 text-[11px] text-slate-500">应用：{event.app} · 切片 {event.duration} 秒</div>
         </div>
 
-        <div className="rounded-lg border border-white/10 bg-black/20 p-2.5">
-          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-semibold text-cyanx">
-            <Sparkles size={11} />
+        <div className="rounded-xl bg-black/20 p-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,.2)]">
+          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
+            <Sparkles size={11} strokeWidth={1.8} />
             VLM 情景摘要
           </div>
           <p className="text-[12px] leading-relaxed text-slate-300">{event.summary}</p>
@@ -75,10 +75,10 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
         <div className="mt-auto space-y-2 pt-1">
           <button
             onClick={() => onToggleStar(event.event_id)}
-            className={`btn w-full justify-center ${starred ? 'border-violetx/60 bg-violetx/20 text-violetx shadow-[0_0_18px_rgba(167,139,250,.35)]' : 'border-violetx/35 bg-violetx/10 text-violet-200 hover:bg-violetx/20'}`}
+            className={`btn w-full justify-center py-2 ${starred ? '!bg-violetx/30 text-violet-100' : ''}`}
           >
-            <Star size={14} className={starred ? 'fill-violetx' : ''} />
-            {starred ? '已星标巩固 · 点击取消' : '⭐ 星标巩固（突触强化）'}
+            <Star size={14} strokeWidth={1.8} className={starred ? 'fill-violetx text-violetx' : ''} />
+            {starred ? '已星标巩固，点击取消' : '星标巩固（突触强化）'}
           </button>
           <ExportPanel event={event} onDone={onNotify} />
         </div>

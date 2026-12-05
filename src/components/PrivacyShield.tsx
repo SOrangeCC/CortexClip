@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
+import { Banknote, ChevronDown, KeyRound, MessageCircle, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { BLACKLIST_APPS, type BlacklistApp } from '../state/useEvents'
 
 interface Props {
@@ -8,7 +8,7 @@ interface Props {
   onForget: () => void
 }
 
-const ICON: Record<BlacklistApp, string> = { 微信: '💬', 密码管理器: '🔑', 银行网页: '🏦' }
+const ICON: Record<BlacklistApp, LucideIcon> = { 微信: MessageCircle, 密码管理器: KeyRound, 银行网页: Banknote }
 
 // 隐私盾：采集黑名单开关 + 一键物理删除最近 5 分钟的记忆
 export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
@@ -31,26 +31,32 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
 
   return (
     <div ref={box} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className="btn border-emeraldx/35 bg-emeraldx/10 text-emerald-300 hover:bg-emeraldx/20">
-        <ShieldCheck size={14} />
-        🛡️ 隐私盾
-        <span className="rounded bg-emeraldx/25 px-1 font-mono text-[10px]">{active}</span>
+      <button onClick={() => setOpen((o) => !o)} className="btn">
+        <ShieldCheck size={14} strokeWidth={1.8} />
+        隐私盾
+        <span className="rounded-full bg-white/15 px-1.5 font-mono text-[10px]">{active}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-xl p-3 shadow-2xl">
+        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-2xl p-3">
           <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
-          <div className="space-y-1">
-            {BLACKLIST_APPS.map((a) => (
-              <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-white/5">
-                <span className="text-[12.5px] text-slate-200">{ICON[a]} {a}</span>
-                <span className={`relative h-5 w-9 rounded-full transition-colors ${blacklist[a] ? 'bg-emeraldx' : 'bg-white/15'}`}>
-                  <i className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${blacklist[a] ? 'left-[18px]' : 'left-0.5'}`} />
-                </span>
-              </button>
-            ))}
+          <div className="space-y-0.5">
+            {BLACKLIST_APPS.map((a) => {
+              const Icon = ICON[a]
+              return (
+                <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-white/[0.07]">
+                  <span className="flex items-center gap-2 text-[12.5px] text-slate-100">
+                    <Icon size={14} strokeWidth={1.8} className="text-slate-400" />
+                    {a}
+                  </span>
+                  <span className={`relative h-[22px] w-[38px] rounded-full transition-colors ${blacklist[a] ? 'bg-emeraldx' : 'bg-white/20'}`}>
+                    <i className={`absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.4)] transition-all ${blacklist[a] ? 'left-[18px]' : 'left-[2px]'}`} />
+                  </span>
+                </button>
+              )
+            })}
           </div>
-          <div className="my-2.5 border-t border-white/10" />
+          <div className="my-2.5 border-t-[0.5px] border-white/15" />
           {confirm ? (
             <div className="space-y-2">
               <p className="text-[11.5px] leading-snug text-rose-300">将物理删除时间轴最近的 2 条记忆，且无法恢复。确认继续？</p>
@@ -62,15 +68,15 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
                     setConfirm(false)
                     setOpen(false)
                   }}
-                  className="btn flex-1 justify-center border-coral/60 bg-coral/25 text-rose-200 hover:bg-coral/40"
+                  className="btn flex-1 justify-center !bg-coral/30 text-rose-100 hover:!bg-coral/45"
                 >
                   确认删除
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setConfirm(true)} className="btn w-full justify-center border-coral/50 bg-coral/15 text-rose-300 hover:bg-coral/25">
-              <Trash2 size={13} />
+            <button onClick={() => setConfirm(true)} className="btn w-full justify-center !bg-coral/20 text-rose-200 hover:!bg-coral/30">
+              <Trash2 size={13} strokeWidth={1.8} />
               一键遗忘最近 5 分钟
             </button>
           )}

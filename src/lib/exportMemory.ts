@@ -28,7 +28,7 @@ export function buildMarkdown(e: MemoryEvent): string {
     `- 应用：${e.app}`,
     `- 窗口：${e.window_title}`,
     `- 片段时长：${mmss(e.duration)}`,
-    `- 突触状态：${e.is_starred ? '⭐ 已星标巩固（长期记忆）' : '未巩固（随时间衰减）'}`,
+    `- 突触状态：${e.is_starred ? '已星标巩固（长期记忆）' : '未巩固（随时间衰减）'}`,
     '',
     '## 情景摘要（VLM）',
     e.summary,

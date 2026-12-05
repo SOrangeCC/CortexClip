@@ -40,17 +40,13 @@ export function ExportPanel({ event, onDone }: Props) {
 
   return (
     <div className="space-y-2">
-      <button
-        onClick={run}
-        disabled={busy}
-        className="btn w-full justify-center border-cyanx/40 bg-cyanx/10 text-cyanx hover:bg-cyanx/20 disabled:opacity-70"
-      >
-        {busy ? <Loader2 size={14} className="animate-spin" /> : <Film size={14} />}
-        {busy ? `${STEPS[Math.min(step, STEPS.length - 1)]}中…` : '📦 导出记忆包（MP4 + SRT + MD）'}
+      <button onClick={run} disabled={busy} className="btn w-full justify-center py-2 disabled:opacity-70">
+        {busy ? <Loader2 size={14} className="animate-spin" /> : <Film size={14} strokeWidth={1.8} />}
+        {busy ? `${STEPS[Math.min(step, STEPS.length - 1)]}中…` : '导出记忆包（MP4 + SRT + MD）'}
       </button>
       {busy && (
-        <div className="h-1 overflow-hidden rounded-full bg-white/10">
-          <div className="h-full rounded-full bg-gradient-to-r from-cyanx to-violetx transition-all duration-500" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
+        <div className="h-[5px] overflow-hidden rounded-full bg-black/25">
+          <div className="h-full rounded-full bg-cyanx transition-all duration-500" style={{ width: `${((step + 1) / STEPS.length) * 100}%` }} />
         </div>
       )}
       {files && (
@@ -62,7 +58,7 @@ export function ExportPanel({ event, onDone }: Props) {
                 key={f.name}
                 onClick={() => f.kind === 'srt' && saveSrt(f)}
                 title={f.kind === 'srt' ? '点击下载字幕文件' : f.note}
-                className="glass rounded-lg p-2 text-left transition-colors hover:border-cyanx/40"
+                className="glass rounded-xl p-2 text-left transition-colors hover:bg-white/10"
               >
                 <div className="flex items-center justify-between">
                   <Icon size={14} className="text-cyanx" />

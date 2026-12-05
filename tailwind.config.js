@@ -4,16 +4,16 @@ export default {
   theme: {
     extend: {
       colors: {
-        void: '#070B14',
+        void: '#0A0F1C',
         deep: '#0D1322',
-        cyanx: '#22D3EE',
-        coral: '#F43F5E',
-        violetx: '#A78BFA',
-        emeraldx: '#10B981',
+        cyanx: '#5AC8FA',
+        coral: '#FF6B81',
+        violetx: '#B4A0F5',
+        emeraldx: '#34C77B',
       },
       fontFamily: {
-        sans: ['Inter', '"PingFang SC"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', '"Cascadia Code"', 'Consolas', 'monospace'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"PingFang SC"', '"Segoe UI Variable"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        mono: ['"SF Mono"', '"JetBrains Mono"', '"Cascadia Code"', 'Consolas', 'monospace'],
       },
       keyframes: {
         breathe: {

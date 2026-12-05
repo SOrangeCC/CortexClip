@@ -69,7 +69,7 @@ export function useEvents(notify: Notify) {
       setRaw((list) =>
         list.map((e) => (e.event_id === id ? { ...e, is_starred: res.is_starred, memory_strength: res.memory_strength } : e)),
       )
-      if (next) notify('success', `⭐ 突触强化完成：${shortTime(cur.time)} 的记忆已固化为长期记忆，不再随时间遗忘`)
+      if (next) notify('success', `突触强化完成：${shortTime(cur.time)} 的记忆已固化为长期记忆，不再随时间遗忘`)
       else notify('info', '已取消星标，该记忆将重新沿遗忘曲线衰减')
     },
     [raw, notify],
@@ -124,7 +124,7 @@ export function useEvents(notify: Notify) {
     const remaining = raw.filter((e) => !gone.includes(e.event_id))
     setRaw(remaining)
     setSelectedId((cur) => (cur !== null && gone.includes(cur) ? remaining[remaining.length - 1]?.event_id ?? null : cur))
-    notify('error', `🛡️ 已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
+    notify('error', `已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
   }, [raw, notify])
 
   return {

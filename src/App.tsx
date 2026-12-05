@@ -86,10 +86,10 @@ export default function App() {
 
           {view === 'timeline' ? (
             <>
-              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-xl p-3.5">
+              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-2xl p-3.5">
                 <div className="mb-2 flex items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-[13px] font-semibold text-slate-100">脑电波记忆时间轴</h1>
+                    <h1 className="text-[14px] font-semibold text-white">脑电波记忆时间轴</h1>
                     <p className="mb-1.5 mt-0.5 text-[11px] text-slate-500">
                       共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 左右两侧与星图、召回联动
                     </p>
@@ -110,7 +110,7 @@ export default function App() {
               </section>
             </>
           ) : (
-            <section className="glass min-h-0 flex-1 rounded-xl">
+            <section className="glass min-h-0 flex-1 rounded-2xl">
               <MemoryGraph events={ev.events} selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
             </section>
           )}

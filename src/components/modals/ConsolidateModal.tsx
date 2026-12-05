@@ -16,9 +16,9 @@ interface Props {
 function Metric({ label, value, unit, color, fmt }: { label: string; value: number; unit: string; color: string; fmt?: (n: number) => string }) {
   const v = useEasedNumber(value, 1100)
   return (
-    <div className="rounded-xl border bg-black/25 p-4 text-center" style={{ borderColor: `${color}55`, boxShadow: `0 0 24px ${color}22` }}>
+    <div className="rounded-2xl bg-black/20 p-4 text-center shadow-[inset_0_1px_0_rgba(255,255,255,.1)]">
       <div className="text-[11px] text-slate-400">{label}</div>
-      <div className="mt-1 font-mono text-[30px] font-bold leading-none" style={{ color, textShadow: `0 0 18px ${color}88` }}>
+      <div className="mt-1 font-mono text-[30px] font-semibold leading-none" style={{ color }}>
         {fmt ? fmt(v) : Math.round(v)}
         <span className="ml-1 text-[13px] font-medium opacity-80">{unit}</span>
       </div>
@@ -59,10 +59,10 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="glass-strong animate-fadeUp relative flex max-h-full w-full max-w-[880px] flex-col overflow-hidden rounded-2xl border border-violetx/30 shadow-[0_0_60px_rgba(167,139,250,.25)]">
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+      <div onClick={(e) => e.stopPropagation()} className="glass-strong animate-fadeUp relative flex max-h-full w-full max-w-[880px] flex-col overflow-hidden rounded-[28px]">
+        <div className="flex items-center justify-between border-b-[0.5px] border-white/15 px-5 py-3.5">
           <div className="flex items-center gap-2 text-[14px] font-semibold text-slate-100">
-            <BedDouble size={17} className="text-violetx" />
+            <BedDouble size={17} strokeWidth={1.8} className="text-slate-300" />
             模拟睡眠巩固 · 海马体回放与记忆提炼
           </div>
           <button onClick={onClose} aria-label="关闭" className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white">
@@ -88,7 +88,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
               <ol className="relative space-y-3 border-l border-violetx/30 pl-5">
                 {data.storyline.map((s) => (
                   <li key={s.event_id} className="relative">
-                    <i className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-violetx shadow-[0_0_8px_#A78BFA]" />
+                    <i className="absolute -left-[25px] top-1.5 h-2 w-2 rounded-full bg-violetx" />
                     <button onClick={() => onJump(s.event_id)} className="group block w-full text-left">
                       <div className="flex items-center gap-2">
                         <span className="rounded bg-cyanx/10 px-1.5 py-px font-mono text-[11px] text-cyanx group-hover:bg-cyanx/25">{s.time}</span>
@@ -119,7 +119,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
 
             <div className="flex justify-end gap-2 pt-1">
               <button onClick={onClose} className="btn">关闭</button>
-              <button onClick={copy} className="btn border-violetx/50 bg-violetx/15 text-violetx hover:bg-violetx/25">
+              <button onClick={copy} className="btn !bg-violetx/30 text-violet-100 hover:!bg-violetx/45">
                 <Copy size={13} />
                 一键复制 Markdown
               </button>

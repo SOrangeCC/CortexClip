@@ -87,11 +87,11 @@ export function SlicePlayer({ event, accent }: Props) {
         <span className="w-10 font-mono text-[10.5px] text-slate-400">{mmss(pos)}</span>
         <div onClick={seek} className="relative h-5 flex-1 cursor-pointer">
           <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
-          <div className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full" style={{ width: `${(pos / dur) * 100}%`, background: accent, boxShadow: `0 0 8px ${accent}` }} />
+          <div className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full" style={{ width: `${(pos / dur) * 100}%`, background: accent }} />
           {event.asr.map((l) => (
             <i key={l.t} className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-white/35" style={{ left: `${(l.t / dur) * 100}%` }} />
           ))}
-          <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-void" style={{ left: `${(pos / dur) * 100}%`, borderColor: accent }} />
+          <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,.45)]" style={{ left: `${(pos / dur) * 100}%` }} />
         </div>
         <span className="w-10 text-right font-mono text-[10.5px] text-slate-400">{mmss(dur)}</span>
         <Volume2 size={13} className="text-slate-500" />

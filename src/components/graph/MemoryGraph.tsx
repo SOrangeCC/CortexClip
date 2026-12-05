@@ -109,11 +109,6 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
     <div ref={ref} className="relative h-full w-full overflow-hidden rounded-xl">
       {w > 0 && h > 0 && (
         <svg width={w} height={h} className="absolute inset-0 touch-none select-none" onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} onWheel={onWheel}>
-          <defs>
-            <filter id="gGlow" x="-100%" y="-100%" width="300%" height="300%">
-              <feGaussianBlur stdDeviation="7" />
-            </filter>
-          </defs>
           <rect width={w} height={h} fill="transparent" onPointerDown={onBgDown} className="cursor-grab" />
           <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
             {graph.edges.map((e) => {
@@ -126,12 +121,11 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
               const my = (a.y + b.y) / 2
               return (
                 <g key={`${e.source}-${e.target}`} pointerEvents="none">
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 5 : 3} strokeOpacity={hot ? 0.28 : 0.1} filter="url(#gGlow)" />
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 1.8 : 1.1} strokeOpacity={hot ? 0.95 : 0.4} strokeDasharray={e.kind === 'causal' ? '6 5' : undefined} className={e.kind === 'causal' ? 'flow-dash' : ''} />
+                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 1.6 : 1} strokeOpacity={hot ? 0.9 : 0.32} strokeDasharray={e.kind === 'causal' ? '6 5' : undefined} className={e.kind === 'causal' ? 'flow-dash' : ''} />
                   {hot && (
                     <g transform={`translate(${mx} ${my})`}>
-                      <rect x={-e.label.length * 3.7 - 8} y="-10" width={e.label.length * 7.4 + 16} height="20" rx="10" fill="#0D1322" fillOpacity="0.92" stroke={color} strokeOpacity="0.7" />
-                      <text textAnchor="middle" y="4" fontSize="10.5" fill={color}>{e.label}</text>
+                      <rect x={-e.label.length * 3.7 - 8} y="-10" width={e.label.length * 7.4 + 16} height="20" rx="10" fill="#1A2236" fillOpacity="0.9" stroke="#fff" strokeOpacity="0.18" strokeWidth="0.5" />
+                      <text textAnchor="middle" y="4" fontSize="10.5" fill="#E6E9F0">{e.label}</text>
                     </g>
                   )}
                 </g>
@@ -145,25 +139,27 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
               const r = 8 + strength * 17
               const active = n.id === selectedId
               const dim = focusId !== null && n.id !== focusId && !graph.edges.some((e) => touching(e) && (e.source === n.id || e.target === n.id))
+              const dur = `${3.2 + (i % 4) * 0.6}s`
               return (
-                <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ opacity: dim ? 0.38 : 1, transition: 'opacity .25s' }} className="cursor-pointer" onPointerDown={(e) => onNodeDown(e, n.id)} onMouseEnter={() => setHoverId(n.id)} onMouseLeave={() => setHoverId(null)}>
-                  <circle r={r + 12} fill={color} opacity={0.12 + strength * 0.4} filter="url(#gGlow)">
-                    <animate attributeName="r" values={`${r + 9};${r + 15};${r + 9}`} dur={`${3 + (i % 4) * 0.55}s`} repeatCount="indefinite" />
-                    <animate attributeName="opacity" values={`${0.1 + strength * 0.3};${0.18 + strength * 0.5};${0.1 + strength * 0.3}`} dur={`${3 + (i % 4) * 0.55}s`} repeatCount="indefinite" />
+                <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ opacity: dim ? 0.36 : 1, transition: 'opacity .25s' }} className="cursor-pointer" onPointerDown={(e) => onNodeDown(e, n.id)} onMouseEnter={() => setHoverId(n.id)} onMouseLeave={() => setHoverId(null)}>
+                  <circle r={r + 6} fill={color} fillOpacity={0.05 + strength * 0.1}>
+                    <animate attributeName="r" values={`${r + 4};${r + 9};${r + 4}`} dur={dur} repeatCount="indefinite" />
                   </circle>
-                  {active && <circle r={r + 6} fill="none" stroke={color} strokeWidth="1.6" strokeDasharray="4 4" className="flow-dash" />}
-                  <circle r={r} fill={color} fillOpacity={0.18 + strength * 0.62} stroke={color} strokeWidth={ev.is_starred ? 2.6 : 1.6} strokeOpacity={0.45 + strength * 0.55} />
-                  <text textAnchor="middle" y="3.5" fontSize="10" fontWeight="700" fill="#F8FAFC" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
+                  {active && <circle r={r + 6} fill="none" stroke="#fff" strokeOpacity="0.7" strokeWidth="1" strokeDasharray="3 4" className="flow-dash" />}
+                  <circle r={r} fill={color} fillOpacity={0.2 + strength * 0.55} stroke="#fff" strokeOpacity={0.25 + strength * 0.4} strokeWidth="0.8" />
+                  <text textAnchor="middle" y="3.5" fontSize="10" fontWeight="600" fill="#fff" fillOpacity={0.6 + strength * 0.4} pointerEvents="none">
                     {n.id}
                   </text>
-                  <text textAnchor="middle" y={r + 15} fontSize="10.5" fill="#CBD5E1" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
+                  <text textAnchor="middle" y={r + 15} fontSize="10.5" fill="#CBD2E0" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
                     {n.label}
                   </text>
-                  <text textAnchor="middle" y={r + 27} fontSize="9" fill="#64748B" pointerEvents="none" className="font-mono">
+                  <text textAnchor="middle" y={r + 27} fontSize="9" fill="#7C869A" pointerEvents="none" className="font-mono">
                     {ev.time.slice(0, 5)}
                   </text>
                   {ev.is_starred && (
-                    <text textAnchor="middle" y={-r - 6} fontSize="11" pointerEvents="none">⭐</text>
+                    <svg x={-5.5} y={-r - 16} width="11" height="11" viewBox="0 0 24 24" pointerEvents="none">
+                      <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.4l-5.9 3.3 1.2-6.6L2.5 9.5l6.6-.9z" fill={C.violet} />
+                    </svg>
                   )}
                 </g>
               )
@@ -175,12 +171,12 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
       <div className="pointer-events-none absolute left-4 top-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         {(Object.entries(APP_COLOR) as Array<[string, string]>).map(([app, c]) => (
           <span key={app} className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-            <i className="h-2 w-2 rounded-full" style={{ background: c, boxShadow: `0 0 6px ${c}` }} />
+            <i className="h-2 w-2 rounded-full" style={{ background: c }} />
             {app}
           </span>
         ))}
         <span className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-          <i className="h-2 w-2 rounded-full" style={{ background: C.violet, boxShadow: `0 0 6px ${C.violet}` }} />
+          <i className="h-2 w-2 rounded-full" style={{ background: C.violet }} />
           星标巩固
         </span>
       </div>
@@ -190,7 +186,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
       </div>
       <div className="absolute right-4 top-16 flex flex-col gap-1.5">
         {[['＋', () => zoomBy(1.2), '放大'], ['－', () => zoomBy(1 / 1.2), '缩小'], ['⟲', reset, '复位']].map(([t, fn, tip]) => (
-          <button key={String(tip)} title={String(tip)} onClick={fn as () => void} className="glass flex h-7 w-7 items-center justify-center rounded-lg text-[13px] text-slate-300 hover:border-cyanx/50 hover:text-cyanx">
+          <button key={String(tip)} title={String(tip)} onClick={fn as () => void} className="glass flex h-7 w-7 items-center justify-center rounded-full text-[13px] text-slate-200 hover:bg-white/15">
             {String(t)}
           </button>
         ))}

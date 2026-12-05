@@ -1,5 +1,14 @@
 import { useMemo, useState } from 'react'
 import type { MemoryEvent } from '../../types'
+
+// SVG 内的实心五角星，替代 emoji
+function Star({ x, y, size, color }: { x: number; y: number; size: number; color: string }) {
+  return (
+    <svg x={x} y={y} width={size} height={size} viewBox="0 0 24 24" pointerEvents="none">
+      <path d="M12 2.5l2.9 6.1 6.6.9-4.8 4.6 1.2 6.6L12 17.4l-5.9 3.3 1.2-6.6L2.5 9.5l6.6-.9z" fill={color} />
+    </svg>
+  )
+}
 import { useSize } from '../../lib/useSize'
 import { useEasedList } from '../../lib/useEased'
 import { areaPath, smoothPath, type Pt } from '../../lib/wave'
@@ -21,16 +30,16 @@ export function WaveLegend() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <span className={item}>
-        <i className="h-0.5 w-5 rounded bg-cyanx shadow-[0_0_6px_#22D3EE]" />
-        记忆强度 memory_strength
+        <i className="h-0.5 w-5 rounded bg-cyanx" />
+        记忆强度
       </span>
       <span className={item}>
         <i className="w-5 border-t border-dashed border-slate-400" />
-        显著度 salience_score
+        显著度
       </span>
       {[['常规认知', C.cyan], ['高显著异常', C.coral], ['星标巩固', C.violet]].map(([t, c]) => (
         <span key={t} className={item}>
-          <i className="h-2 w-2 rounded-full" style={{ background: c, boxShadow: `0 0 8px ${c}` }} />
+          <i className="h-2 w-2 rounded-full" style={{ background: c }} />
           {t}
         </span>
       ))}
@@ -64,25 +73,9 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
         <svg width={w} height={h} className="absolute inset-0 overflow-visible">
           <defs>
             <linearGradient id="waveFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor={C.cyan} stopOpacity="0.5" />
-              <stop offset="0.6" stopColor={C.cyan} stopOpacity="0.14" />
+              <stop offset="0" stopColor={C.cyan} stopOpacity="0.26" />
               <stop offset="1" stopColor={C.cyan} stopOpacity="0" />
             </linearGradient>
-            <linearGradient id="waveStroke" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#38BDF8" />
-              <stop offset="0.5" stopColor={C.cyan} />
-              <stop offset="1" stopColor="#67E8F9" />
-            </linearGradient>
-            <filter id="waveGlow" x="-10%" y="-30%" width="120%" height="160%">
-              <feGaussianBlur stdDeviation="3.2" result="b" />
-              <feMerge>
-                <feMergeNode in="b" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            <filter id="nodeGlow" x="-200%" y="-200%" width="500%" height="500%">
-              <feGaussianBlur stdDeviation="4" />
-            </filter>
           </defs>
           {GRID.map((g) => (
             <g key={g}>
@@ -104,9 +97,8 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
           {sorted.length > 1 && (
             <>
               <path d={areaPath(strengthPts, baseY)} fill="url(#waveFill)" />
-              <path d={smoothPath(salPts)} fill="none" stroke="#94A3B8" strokeOpacity="0.7" strokeWidth="1.4" strokeDasharray="5 5" />
-              <path d={smoothPath(strengthPts)} fill="none" stroke={C.cyan} strokeWidth="6" strokeOpacity="0.2" filter="url(#waveGlow)" />
-              <path d={smoothPath(strengthPts)} fill="none" stroke="url(#waveStroke)" strokeWidth="2.4" strokeLinecap="round" />
+              <path d={smoothPath(salPts)} fill="none" stroke="#B6BDCC" strokeOpacity="0.55" strokeWidth="1.2" strokeDasharray="4 5" />
+              <path d={smoothPath(strengthPts)} fill="none" stroke={C.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </>
           )}
           {hoverPt && <line x1={hoverPt.x} x2={hoverPt.x} y1={hoverPt.y} y2={baseY} stroke="#fff" strokeOpacity="0.2" strokeDasharray="2 4" />}
@@ -116,16 +108,13 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
             const peak = e.salience_score >= HIGH_SALIENCE || e.is_starred
             const active = e.event_id === selectedId
             const flashing = e.event_id === flashId
-            const r = peak ? 6.5 : 4
+            const r = peak ? 6 : 4
             return (
               <g key={e.event_id} style={{ cursor: 'pointer' }} onClick={() => onSelect(e.event_id)} onMouseEnter={() => setHoverId(e.event_id)} onMouseLeave={() => setHoverId(null)}>
                 <circle cx={p.x} cy={p.y} r={18} fill="transparent" />
-                {(peak || active) && <circle cx={p.x} cy={p.y} r={r + 5} fill={color} opacity={0.55} filter="url(#nodeGlow)" />}
-                {(active || flashing) && <circle cx={p.x} cy={p.y} r={r + 3} fill="none" stroke={color} strokeWidth="1.5" className={flashing ? 'pulse-ring' : ''} />}
-                <circle cx={p.x} cy={p.y} r={r} fill={peak ? color : '#0D1322'} stroke={color} strokeWidth="2" />
-                {e.is_starred && (
-                  <text x={p.x} y={p.y - 14} textAnchor="middle" className="text-[11px]" fill={C.violet}>⭐</text>
-                )}
+                {(active || flashing) && <circle cx={p.x} cy={p.y} r={r + 4} fill="none" stroke={color} strokeOpacity="0.7" strokeWidth="1.2" className={flashing ? 'pulse-ring' : ''} />}
+                <circle cx={p.x} cy={p.y} r={r} fill={peak ? color : '#141B2E'} stroke={peak ? 'rgba(255,255,255,.85)' : color} strokeWidth={peak ? 1.5 : 1.8} />
+                {e.is_starred && <Star x={p.x - 5.5} y={p.y - 21} size={11} color={C.violet} />}
               </g>
             )
           })}

@@ -1,24 +1,24 @@
 import type { AppKey, EventKind, MemoryEvent } from '../types'
 
 export const C = {
-  void: '#070B14',
+  void: '#0A0F1C',
   deep: '#0D1322',
-  cyan: '#22D3EE',
-  coral: '#F43F5E',
-  violet: '#A78BFA',
-  emerald: '#10B981',
-  amber: '#FBBF24',
-  slate: '#64748B',
+  cyan: '#5AC8FA',
+  coral: '#FF6B81',
+  violet: '#B4A0F5',
+  emerald: '#34C77B',
+  amber: '#FFD60A',
+  slate: '#8E96A8',
 } as const
 
 export const APP_COLOR: Record<AppKey, string> = {
-  'PDF阅读器': '#60A5FA',
-  'VS Code': '#22D3EE',
-  Edge: '#2DD4BF',
-  Bilibili: '#F472B6',
-  '终端': '#10B981',
-  '桌面': '#64748B',
-  '音乐': '#FBBF24',
+  'PDF阅读器': '#6EA8FF',
+  'VS Code': '#5AC8FA',
+  Edge: '#5DD6C0',
+  Bilibili: '#FF8AB0',
+  '终端': '#34C77B',
+  '桌面': '#8E96A8',
+  '音乐': '#FFD60A',
 }
 
 export const KIND_LABEL: Record<EventKind, string> = {
