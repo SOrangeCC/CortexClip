@@ -1,3 +1,5 @@
+/*! From Uiverse.io by gharsh11032000 - https://uiverse.io/gharsh11032000/green-liger-89
+ * MIT License, Copyright (c) gharsh11032000 (Harsh Gupta) */
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
 import { BLACKLIST_APPS, type BlacklistApp } from '../state/useEvents'
@@ -7,8 +9,6 @@ interface Props {
   onToggle: (app: BlacklistApp) => void
   onForget: () => void
 }
-
-const ICON: Record<BlacklistApp, string> = { 微信: '💬', 密码管理器: '🔑', 银行网页: '🏦' }
 
 // 隐私盾：采集黑名单开关 + 一键物理删除最近 5 分钟的记忆
 export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
@@ -31,23 +31,24 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
 
   return (
     <div ref={box} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className="btn border-emeraldx/35 bg-emeraldx/10 text-emerald-300 hover:bg-emeraldx/20">
+      <button aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn border-emeraldx/35 bg-emeraldx/10 text-emerald-300 hover:bg-emeraldx/20">
         <ShieldCheck size={14} />
-        🛡️ 隐私盾
+        隐私盾
         <span className="rounded bg-emeraldx/25 px-1 font-mono text-[10px]">{active}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-xl p-3 shadow-2xl">
+        <div className="cc-privacy-menu glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-xl p-3 shadow-2xl">
           <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
           <div className="space-y-1">
             {BLACKLIST_APPS.map((a) => (
-              <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-white/5">
-                <span className="text-[12.5px] text-slate-200">{ICON[a]} {a}</span>
-                <span className={`relative h-5 w-9 rounded-full transition-colors ${blacklist[a] ? 'bg-emeraldx' : 'bg-white/15'}`}>
-                  <i className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${blacklist[a] ? 'left-[18px]' : 'left-0.5'}`} />
+              <label key={a} className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 hover:bg-white/5">
+                <span className="text-[12.5px] text-slate-200">{a}</span>
+                <span className="cc-privacy-switch">
+                  <input type="checkbox" role="switch" checked={blacklist[a]} onChange={() => onToggle(a)} />
+                  <span className="cc-switch-slider" aria-hidden="true" />
                 </span>
-              </button>
+              </label>
             ))}
           </div>
           <div className="my-2.5 border-t border-white/10" />

@@ -10,6 +10,7 @@ import { DemoBar } from './components/DemoBar'
 import { ToastHost } from './components/ToastHost'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { EventDetail } from './components/detail/EventDetail'
+import { MemoryLoader } from './components/MemoryLoader'
 import { MemoryGraph } from './components/graph/MemoryGraph'
 import { ConsolidateModal } from './components/modals/ConsolidateModal'
 import { DejaVuToast } from './components/modals/DejaVuToast'
@@ -80,37 +81,37 @@ export default function App() {
         onMode={changeMode}
       />
 
-      <div className="relative z-10 flex min-h-0 flex-1">
-        <main className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+      <div className="cc-workspace relative z-10 flex min-h-0 flex-1">
+        <main className="cc-main flex min-w-0 flex-1 flex-col gap-3">
           <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => setView('graph')} />
 
           {view === 'timeline' ? (
             <>
-              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-xl p-3.5">
-                <div className="mb-2 flex items-start justify-between gap-4">
+              <section className="cc-timeline glass flex min-h-[210px] flex-[0.84] flex-col rounded-xl p-3.5">
+                <div className="cc-timeline-head mb-2 flex items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-[13px] font-semibold text-slate-100">脑电波记忆时间轴</h1>
+                    <h1 className="text-[18px] font-semibold text-slate-100">脑电波记忆时间轴</h1>
                     <p className="mb-1.5 mt-0.5 text-[11px] text-slate-500">
-                      共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 左右两侧与星图、召回联动
+                      共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 与星图、召回联动
                     </p>
                     <WaveLegend />
                   </div>
                   <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} />
                 </div>
-                <div className="min-h-0 flex-1">
+                <div className="cc-wave-plot min-h-0 flex-1">
                   {ev.loading ? (
-                    <div className="flex h-full items-center justify-center text-[12px] text-slate-500">正在读取本地记忆…</div>
+                    <div className="flex h-full items-center justify-center"><MemoryLoader>正在读取本地记忆…</MemoryLoader></div>
                   ) : (
                     <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={ev.setSelectedId} />
                   )}
                 </div>
               </section>
-              <section className="min-h-0 flex-1">
+              <section className="cc-detail min-h-0 flex-1">
                 <EventDetail event={ev.selected} onToggleStar={(id) => void ev.toggleStar(id)} onNotify={(m) => push('success', m)} />
               </section>
             </>
           ) : (
-            <section className="glass min-h-0 flex-1 rounded-xl">
+            <section className="cc-graph glass min-h-0 flex-1 rounded-xl">
               <MemoryGraph events={ev.events} selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
             </section>
           )}

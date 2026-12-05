@@ -4,7 +4,7 @@ import { useSize } from '../../lib/useSize'
 import { useEasedList } from '../../lib/useEased'
 import { areaPath, smoothPath, type Pt } from '../../lib/wave'
 import { pct, shortTime, timeToSec } from '../../lib/time'
-import { C, HIGH_SALIENCE, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
+import { HIGH_SALIENCE, KIND_LABEL, clamp } from '../../lib/theme'
 
 interface Props {
   events: MemoryEvent[]
@@ -13,25 +13,19 @@ interface Props {
   onSelect: (id: number) => void
 }
 
-const PAD = { l: 46, r: 28, t: 24, b: 38 }
-const GRID = [0, 0.25, 0.5, 0.75, 1]
+const COLORS = { normal: '#79adff', peak: '#c19afe', star: '#f1d99e' }
+
+function nodeColor(event: MemoryEvent) {
+  if (event.is_starred) return COLORS.star
+  return event.salience_score >= HIGH_SALIENCE ? COLORS.peak : COLORS.normal
+}
 
 export function WaveLegend() {
-  const item = 'flex items-center gap-1.5 text-[10.5px] text-slate-400'
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <span className={item}>
-        <i className="h-0.5 w-5 rounded bg-cyanx shadow-[0_0_6px_#22D3EE]" />
-        记忆强度 memory_strength
-      </span>
-      <span className={item}>
-        <i className="w-5 border-t border-dashed border-slate-400" />
-        显著度 salience_score
-      </span>
-      {[['常规认知', C.cyan], ['高显著异常', C.coral], ['星标巩固', C.violet]].map(([t, c]) => (
-        <span key={t} className={item}>
-          <i className="h-2 w-2 rounded-full" style={{ background: c, boxShadow: `0 0 8px ${c}` }} />
-          {t}
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10.5px] text-slate-400">
+      {[[COLORS.normal, '常规认知'], [COLORS.peak, '高显著异常'], [COLORS.star, '星标巩固']].map(([color, label]) => (
+        <span key={label} className="flex items-center gap-1.5">
+          <i className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{label}
         </span>
       ))}
     </div>
@@ -42,116 +36,118 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const [hoverId, setHoverId] = useState<number | null>(null)
   const sorted = useMemo(() => [...events].sort((a, b) => timeToSec(a.time) - timeToSec(b.time)), [events])
-  const strengths = useEasedList(sorted.map((e) => e.memory_strength))
-  const plotW = Math.max(10, w - PAD.l - PAD.r)
-  const plotH = Math.max(10, h - PAD.t - PAD.b)
-  const baseY = PAD.t + plotH
-  const t0 = sorted.length ? timeToSec(sorted[0].time) : 0
-  const t1 = sorted.length ? timeToSec(sorted[sorted.length - 1].time) : 1
-  const span = Math.max(1, t1 - t0)
-  const xAt = (e: MemoryEvent) => PAD.l + ((timeToSec(e.time) - t0) / span) * plotW
-  const yAt = (v: number) => baseY - clamp(v, 0, 1) * plotH
+  const strengths = useEasedList(sorted.map(e => e.memory_strength))
+  const left = w < 480 ? 48 : 52
+  const right = Math.max(left + 28, w - 11)
+  const start = left + 10, end = right - 10
+  const span = Math.max(1, end - start)
+  const firstTime = sorted.length ? timeToSec(sorted[0].time) : 0
+  const timeRange = sorted.length ? timeToSec(sorted[sorted.length - 1].time) - firstTime : 0
+  const axisY = Math.max(72, h - 23)
+  const peakBase = axisY * .46
+  const peakHeight = Math.max(12, peakBase - 11)
+  const salienceY = axisY * .66
+  const speechY = axisY * .96
+  const xs = sorted.map(e => timeRange ? start + (timeToSec(e.time) - firstTime) / timeRange * span : (start + end) / 2)
+  const anchors = sorted.map((event, i) => {
+    const x = xs[i]
+    const begin = i ? (xs[i - 1] + x) / 2 : left
+    const finish = i + 1 < xs.length ? (x + xs[i + 1]) / 2 : right
+    return { event, x, begin, finish, y: peakBase - peakHeight * clamp(strengths[i] ?? event.memory_strength, 0, 1) }
+  })
 
-  const strengthPts: Pt[] = sorted.map((e, i) => ({ x: xAt(e), y: yAt(strengths[i] ?? 0) }))
-  const salPts: Pt[] = sorted.map((e) => ({ x: xAt(e), y: yAt(e.salience_score) }))
-  const hoverIdx = sorted.findIndex((e) => e.event_id === hoverId)
-  const hover = hoverIdx >= 0 ? sorted[hoverIdx] : null
-  const hoverPt = hoverIdx >= 0 ? strengthPts[hoverIdx] : null
+  // Each lobe occupies its event's time cell. Only the peak encodes a measured value.
+  const hills: Pt[] = []
+  const flanks = [0, .24, .46, .70, .88, 1]
+  const profile = [0, .045, .18, .33, .67, 1]
+  for (const { x, y, begin, finish } of anchors) {
+    const amplitude = peakBase - y
+    for (let j = hills.length ? 1 : 0; j < flanks.length; j++) {
+      hills.push({ x: begin + flanks[j] * (x - begin), y: peakBase - amplitude * profile[j] })
+    }
+    for (let j = flanks.length - 2; j >= 0; j--) {
+      hills.push({ x: finish - flanks[j] * (finish - x), y: peakBase - amplitude * profile[j] })
+    }
+  }
+
+  // Sample visual envelopes, not audio. Speech density comes from the slice's own breakdown.
+  const salienceBars: string[] = [], speechBars: string[] = []
+  let index = 0
+  const step = Math.max(2, (right - left) / 345)
+  for (let x = left; anchors.length && x <= right; x += step) {
+    while (index + 1 < anchors.length && x > anchors[index].finish) index++
+    const a = anchors[index]
+    const half = x < a.x ? a.x - a.begin : a.finish - a.x
+    const d = Math.min(1, Math.abs(x - a.x) / Math.max(1, half))
+    const envelope = Math.cos(d * Math.PI / 2) ** 2.4
+    const texture = .72 + .28 * Math.cos((x - a.x) * .71)
+    const salience = .45 + envelope * texture * a.event.salience_score * axisY * .115
+    salienceBars.push(`M${x.toFixed(1)} ${(salienceY - salience).toFixed(1)}v${(2 * salience).toFixed(1)}`)
+    // The wider, upright bars interpolate the speech-density scores of adjacent slices.
+    const neighbor = anchors[x < a.x ? Math.max(0, index - 1) : Math.min(anchors.length - 1, index + 1)]
+    const blend = clamp(Math.abs(x - a.x) / Math.max(1, Math.abs(neighbor.x - a.x)), 0, 1)
+    const speech = a.event.breakdown.speech + (neighbor.event.breakdown.speech - a.event.breakdown.speech) * blend
+    if (salienceBars.length % 2 === 1) speechBars.push(`M${x.toFixed(1)} ${speechY.toFixed(1)}v-${(.6 + speech * axisY * .20).toFixed(1)}`)
+  }
+  const hover = anchors.find(a => a.event.event_id === hoverId)
+  const tickStep = Math.max(1, Math.ceil(sorted.length * 45 / span))
 
   return (
     <div ref={ref} className="relative h-full w-full select-none">
-      {w > 0 && h > 0 && (
-        <svg width={w} height={h} className="absolute inset-0 overflow-visible">
+      {w > 0 && h > 0 && anchors.length > 0 && (
+        <svg width={w} height={h} className="cc-wave absolute inset-0" aria-label="情景记忆时间轴，选择波峰或波形查看切片">
           <defs>
-            <linearGradient id="waveFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor={C.cyan} stopOpacity="0.5" />
-              <stop offset="0.6" stopColor={C.cyan} stopOpacity="0.14" />
-              <stop offset="1" stopColor={C.cyan} stopOpacity="0" />
+            <linearGradient id="cc-spectrum" gradientUnits="userSpaceOnUse" x1={left} x2={right} y1="0" y2="0">
+              <stop stopColor="#49b8ff" /><stop offset=".28" stopColor="#679aff" />
+              <stop offset=".52" stopColor="#ac87ff" /><stop offset=".72" stopColor="#c095f9" /><stop offset="1" stopColor="#699dff" />
             </linearGradient>
-            <linearGradient id="waveStroke" x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0" stopColor="#38BDF8" />
-              <stop offset="0.5" stopColor={C.cyan} />
-              <stop offset="1" stopColor="#67E8F9" />
+            <linearGradient id="cc-ridge-shade" x1="0" y1="0" x2="0" y2="1">
+              <stop stopColor="white" stopOpacity=".87" /><stop offset=".7" stopColor="white" stopOpacity=".42" /><stop offset="1" stopColor="white" stopOpacity=".16" />
             </linearGradient>
-            <filter id="waveGlow" x="-10%" y="-30%" width="120%" height="160%">
-              <feGaussianBlur stdDeviation="3.2" result="b" />
-              <feMerge>
-                <feMergeNode in="b" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-            <filter id="nodeGlow" x="-200%" y="-200%" width="500%" height="500%">
-              <feGaussianBlur stdDeviation="4" />
-            </filter>
+            <mask id="cc-ridge-mask"><rect x={left} y="0" width={right-left} height={peakBase} fill="url(#cc-ridge-shade)" /></mask>
           </defs>
-          {GRID.map((g) => (
-            <g key={g}>
-              <line x1={PAD.l} x2={PAD.l + plotW} y1={yAt(g)} y2={yAt(g)} stroke="#fff" strokeOpacity={g === 0 ? 0.18 : 0.06} strokeDasharray={g === 0 ? undefined : '3 5'} />
-              <text x={PAD.l - 10} y={yAt(g) + 3.5} textAnchor="end" className="fill-slate-500 font-mono text-[10px]">
-                {Math.round(g * 100)}
-              </text>
-            </g>
+          {[[peakBase, '记忆强度'], [salienceY, '显著度'], [speechY, '语音密度']].map(([y, label]) => (
+            <g key={label}><line x1={left} x2={right} y1={y} y2={y} stroke="#8396cb" strokeOpacity=".17" />
+              <text x={left-7} y={Number(y)+3} textAnchor="end" className="cc-wave-label">{label}</text></g>
           ))}
-          <text x={PAD.l - 10} y={PAD.t - 10} textAnchor="end" className="fill-slate-500 text-[10px]">强度</text>
-          {sorted.map((e) => (
-            <g key={`tick-${e.event_id}`}>
-              <line x1={xAt(e)} x2={xAt(e)} y1={baseY} y2={baseY + 5} stroke="#fff" strokeOpacity="0.25" />
-              <text x={xAt(e)} y={baseY + 19} textAnchor="middle" className="fill-slate-500 font-mono text-[10px]">
-                {shortTime(e.time)}
-              </text>
-            </g>
-          ))}
-          {sorted.length > 1 && (
-            <>
-              <path d={areaPath(strengthPts, baseY)} fill="url(#waveFill)" />
-              <path d={smoothPath(salPts)} fill="none" stroke="#94A3B8" strokeOpacity="0.7" strokeWidth="1.4" strokeDasharray="5 5" />
-              <path d={smoothPath(strengthPts)} fill="none" stroke={C.cyan} strokeWidth="6" strokeOpacity="0.2" filter="url(#waveGlow)" />
-              <path d={smoothPath(strengthPts)} fill="none" stroke="url(#waveStroke)" strokeWidth="2.4" strokeLinecap="round" />
-            </>
-          )}
-          {hoverPt && <line x1={hoverPt.x} x2={hoverPt.x} y1={hoverPt.y} y2={baseY} stroke="#fff" strokeOpacity="0.2" strokeDasharray="2 4" />}
-          {sorted.map((e, i) => {
-            const p = strengthPts[i]
-            const color = eventColor(e)
-            const peak = e.salience_score >= HIGH_SALIENCE || e.is_starred
-            const active = e.event_id === selectedId
-            const flashing = e.event_id === flashId
-            const r = peak ? 6.5 : 4
+          <path d={areaPath(hills, peakBase)} fill="url(#cc-spectrum)" mask="url(#cc-ridge-mask)" />
+          <path d={smoothPath(hills)} fill="none" stroke="url(#cc-spectrum)" strokeWidth="1.7" />
+          <path d={salienceBars.join('')} fill="none" stroke="url(#cc-spectrum)" strokeWidth={step*.59} strokeLinecap="round" />
+          <path d={speechBars.join('')} className="cc-wave-sheen" fill="none" stroke="url(#cc-spectrum)" strokeWidth={step*1.35} />
+          {anchors.map(({ event, x, y, begin, finish }, i) => {
+            const color = nodeColor(event)
+            const marked = event.event_id === selectedId || event.event_id === flashId
+            const active = marked || event.event_id === hoverId
             return (
-              <g key={e.event_id} style={{ cursor: 'pointer' }} onClick={() => onSelect(e.event_id)} onMouseEnter={() => setHoverId(e.event_id)} onMouseLeave={() => setHoverId(null)}>
-                <circle cx={p.x} cy={p.y} r={18} fill="transparent" />
-                {(peak || active) && <circle cx={p.x} cy={p.y} r={r + 5} fill={color} opacity={0.55} filter="url(#nodeGlow)" />}
-                {(active || flashing) && <circle cx={p.x} cy={p.y} r={r + 3} fill="none" stroke={color} strokeWidth="1.5" className={flashing ? 'pulse-ring' : ''} />}
-                <circle cx={p.x} cy={p.y} r={r} fill={peak ? color : '#0D1322'} stroke={color} strokeWidth="2" />
-                {e.is_starred && (
-                  <text x={p.x} y={p.y - 14} textAnchor="middle" className="text-[11px]" fill={C.violet}>⭐</text>
-                )}
+              <g key={event.event_id} role="button" tabIndex={0} aria-pressed={event.event_id === selectedId}
+                aria-label={`${event.time}，${KIND_LABEL[event.kind]}，记忆强度 ${pct(event.memory_strength)}`}
+                className="cc-wave-event" onClick={() => onSelect(event.event_id)}
+                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(event.event_id) } }}
+                onMouseEnter={() => setHoverId(event.event_id)} onMouseLeave={() => setHoverId(null)}
+                onFocus={() => setHoverId(event.event_id)} onBlur={() => setHoverId(null)}>
+                <rect x={begin} y="0" width={Math.max(1, finish-begin)} height={axisY+3} fill="transparent" />
+                {active && <line x1={x} x2={x} y1={y+4} y2={axisY+1} stroke={color} strokeOpacity=".45" strokeDasharray="2 4" />}
+                {marked && <circle className="cc-wave-halo" cx={x} cy={y} r="7" stroke={color} fill="none" />}
+                <circle cx={x} cy={y} r={active ? 3.5 : 2.3} fill={active || event.is_starred ? color : '#18213b'} stroke={color} strokeWidth="1.3" />
+                {event.is_starred && <text x={x} y={y-5} textAnchor="middle" fontSize="9" fill={COLORS.star}>★</text>}
+                <line x1={x} x2={x} y1={axisY} y2={axisY+3} stroke="#637195" />
+                {i % tickStep === 0 && <text x={x} y={axisY+16} textAnchor="middle" className="cc-wave-tick" fill={active ? '#d6d6fc' : '#8592aa'}>{shortTime(event.time)}</text>}
               </g>
             )
           })}
         </svg>
       )}
-      {hover && hoverPt && (
-        <div
-          className="glass-strong pointer-events-none absolute z-20 w-60 rounded-lg px-3 py-2"
-          style={{ left: clamp(hoverPt.x - 120, 4, Math.max(4, w - 244)), top: hoverPt.y > 120 ? hoverPt.y - 108 : hoverPt.y + 16 }}
-        >
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-mono text-cyanx">{hover.time}</span>
-            <span className="rounded px-1.5 py-px text-[10px]" style={{ color: eventColor(hover), background: `${eventColor(hover)}22` }}>
-              {KIND_LABEL[hover.kind]}
-            </span>
-          </div>
-          <div className="mt-1 text-[11.5px] font-medium text-slate-100">{hover.app}</div>
-          <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-400">{hover.summary}</div>
-          <div className="mt-1 font-mono text-[10px] text-slate-500">
-            强度 {pct(hover.memory_strength)} · 显著度 {pct(hover.salience_score)}
+      {hover && (
+        <div className="glass-strong pointer-events-none absolute z-20 w-60 max-w-full rounded-lg px-3 py-2"
+          style={{ left: clamp(hover.x - 120, 0, Math.max(0, w - 240)), top: clamp(hover.y + 12, 0, Math.max(0, h - 96)) }}>
+          <div className="flex items-center justify-between text-[11px]"><span className="font-mono text-blue-300">{hover.event.time}</span><span style={{ color: nodeColor(hover.event) }}>{KIND_LABEL[hover.event.kind]}</span></div>
+          <div className="mt-1 truncate text-[12px] font-medium text-slate-100">{hover.event.window_title}</div>
+          <div className="mt-1 flex flex-wrap gap-x-2 text-[10.5px] text-slate-400">
+            <span>记忆强度 {pct(hover.event.memory_strength)}</span><span>显著度 {pct(hover.event.salience_score)}</span><span>语音密度 {pct(hover.event.breakdown.speech)}</span>
           </div>
         </div>
       )}
-      {sorted.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-slate-500">时间轴为空，点击右上角「录制」开始采集</div>
-      )}
+      {sorted.length === 0 && <div className="absolute inset-0 flex items-center justify-center text-[12px] text-slate-500">时间轴为空，点击「开始录制」添加记忆</div>}
     </div>
   )
 }

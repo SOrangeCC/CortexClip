@@ -1,4 +1,4 @@
-import { Activity, Brain, Circle, Moon, Square } from 'lucide-react'
+import { Activity, ArrowLeft, Brain, Circle, Moon, Square } from 'lucide-react'
 import type { BlacklistApp } from '../state/useEvents'
 import { mmss } from '../lib/time'
 import { ModeSwitch } from './ModeSwitch'
@@ -27,10 +27,11 @@ const TABS: Array<{ key: ViewKey; label: string; Icon: typeof Activity }> = [
 
 export function TopBar(p: Props) {
   return (
-    <header className="glass-strong relative z-40 flex h-[58px] shrink-0 items-center gap-4 border-b border-white/10 px-4">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyanx to-violetx shadow-[0_0_20px_rgba(34,211,238,.45)]">
-          <Brain size={20} className="text-void" />
+    <header className="cc-toolbar relative z-40 flex shrink-0 items-center gap-4 border-b border-white/10">
+      <button type="button" aria-label="返回导览" title="返回导览" className="cc-brand group flex min-w-0 items-center gap-3 text-left" onClick={() => window.parent.postMessage('cortexclip:close-terminal', '*')}>
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violetx/30 bg-violetx/15 text-violetx">
+          <Brain size={20} className="group-hover:hidden" />
+          <ArrowLeft size={20} className="hidden group-hover:block" />
         </div>
         <div className="min-w-0 leading-tight">
           <div className="text-[15px] font-bold tracking-wide text-white">
@@ -38,16 +39,13 @@ export function TopBar(p: Props) {
           </div>
           <div className="truncate text-[10.5px] text-slate-400">端侧跨模态类脑情景记忆终端</div>
         </div>
-        <span className="hidden shrink-0 items-center gap-1 rounded-full border border-emeraldx/40 bg-emeraldx/10 px-2.5 py-1 text-[10.5px] font-medium text-emerald-300 2xl:flex">
-          <i className="h-1.5 w-1.5 rounded-full bg-emeraldx" />
-          100% 本地端侧运行 · 零云端上传
-        </span>
-      </div>
+      </button>
 
-      <nav className="mx-auto flex shrink-0 items-center rounded-full border border-white/10 bg-black/30 p-1">
+      <nav aria-label="记忆视图" className="mx-auto flex shrink-0 items-center rounded-full border border-white/10 bg-black/30 p-1">
         {TABS.map(({ key, label, Icon }) => (
           <button
             key={key}
+            aria-pressed={p.view === key}
             onClick={() => p.onView(key)}
             className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-all ${
               p.view === key ? 'bg-cyanx/20 text-cyanx shadow-[0_0_16px_rgba(34,211,238,.3)]' : 'text-slate-400 hover:text-slate-200'
@@ -82,7 +80,7 @@ export function TopBar(p: Props) {
         </button>
         <button onClick={p.onConsolidate} className="btn border-violetx/40 bg-violetx/10 text-violet-200 hover:bg-violetx/20">
           <Moon size={13} />
-          🌙 模拟睡眠巩固
+          模拟睡眠巩固
         </button>
         <PrivacyShield blacklist={p.blacklist} onToggle={p.onToggleBlacklist} onForget={p.onForget} />
         <ModeSwitch mock={p.mock} onChange={p.onMode} />

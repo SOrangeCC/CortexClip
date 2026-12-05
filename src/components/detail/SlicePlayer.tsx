@@ -47,8 +47,13 @@ export function SlicePlayer({ event, accent }: Props) {
   }, [event.asr, pos])
 
   useEffect(() => {
-    const el = subsRef.current?.children[Math.max(0, activeIdx)] as HTMLElement | undefined
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    const list = subsRef.current
+    const line = list?.children[Math.max(0, activeIdx)]
+    if (!list || !line) return
+    const bounds = list.getBoundingClientRect()
+    const row = line.getBoundingClientRect()
+    if (row.top < bounds.top) list.scrollBy({ top: row.top - bounds.top, behavior: 'smooth' })
+    else if (row.bottom > bounds.bottom) list.scrollBy({ top: row.bottom - bounds.bottom, behavior: 'smooth' })
   }, [activeIdx])
 
   const toggle = () => {

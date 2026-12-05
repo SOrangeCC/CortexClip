@@ -11,7 +11,7 @@ interface Props {
 export function ForgetSlider({ pos, hours, onChange }: Props) {
   const fill = (pos / (FORGET_STOPS.length - 1)) * 100
   return (
-    <div className="glass w-[330px] shrink-0 rounded-xl px-4 py-3">
+    <div className="cc-forget glass w-[300px] max-w-full shrink-0 rounded-xl px-3 py-2">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-200">
           <Clock size={13} className="text-cyanx" />
@@ -57,7 +57,7 @@ export function ForgetSlider({ pos, hours, onChange }: Props) {
       </div>
       <div className="mt-2 flex items-start gap-1.5 text-[10.5px] leading-snug text-slate-500">
         <Info size={11} className="mt-px shrink-0" />
-        <span>未星标记忆沿遗忘曲线衰减变暗，⭐ 星标记忆保持 100% 强度</span>
+        <span>未星标记忆沿遗忘曲线衰减变暗，星标记忆保持 100% 强度</span>
       </div>
     </div>
   )

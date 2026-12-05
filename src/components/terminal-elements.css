@@ -1,0 +1,146 @@
+/*! From Uiverse.io by bhaveshxrawat - https://uiverse.io/bhaveshxrawat/dangerous-quail-58
+ * MIT License, Copyright (c) bhaveshxrawat (Bhavesh Rawat) */
+.cc-attention-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  border-radius: 20px;
+  background: #07182e;
+  padding: 5px;
+  container-type: inline-size;
+}
+.cc-attention-card::before, .cc-attention-card::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+}
+.cc-attention-card::before {
+  left: calc(50% - 50px);
+  top: 50%;
+  width: 100px;
+  height: max(130%, 130cqw);
+  background: linear-gradient(180deg, rgb(0, 183, 255), rgb(255, 48, 255));
+  animation: cc-card-orbit 3s linear infinite;
+  transition: all .2s linear;
+}
+@keyframes cc-card-orbit {
+  from { transform: translateY(-50%) rotate(0deg) }
+  to { transform: translateY(-50%) rotate(360deg) }
+}
+.cc-attention-card::after { inset: 5px; border-radius: 15px; background: #07182e }
+.cc-attention-content { position: relative; z-index: 1; padding: 14px 15px 16px }
+
+/*! From Uiverse.io by gharsh11032000 - https://uiverse.io/gharsh11032000/green-liger-89
+ * MIT License, Copyright (c) gharsh11032000 (Harsh Gupta) */
+.cc-privacy-switch { position: relative; display: inline-block; font-size: 14px; width: 3.5em; height: 2em }
+.cc-privacy-switch input { position: absolute; inset: 0; opacity: 0; cursor: pointer; z-index: 1; width: 100%; height: 100%; margin: 0 }
+.cc-switch-slider, .cc-switch-slider::before {
+  position: absolute;
+  inset: 0;
+  border-radius: 50px;
+  transition: all .4s cubic-bezier(.175, .885, .32, 1.275);
+}
+.cc-switch-slider { background: #9fccfa }
+.cc-switch-slider::before {
+  content: '';
+  width: 2em;
+  height: 2em;
+  background: white;
+  box-shadow: 0 10px 20px rgba(0,0,0,.4);
+}
+.cc-privacy-switch input:checked + .cc-switch-slider { background: #0974f1 }
+.cc-privacy-switch input:checked + .cc-switch-slider::before { transform: translateX(1.6em) }
+.cc-privacy-switch input:focus + .cc-switch-slider { box-shadow: 0 0 1px #0974f1 }
+.cc-privacy-switch input:focus-visible + .cc-switch-slider { outline: 2px solid #a9ceff; outline-offset: 3px }
+
+/*! From Uiverse.io by AatreyuShau - https://uiverse.io/AatreyuShau/breezy-turkey-82
+ * MIT License, Copyright (c) AatreyuShau (Rusty) */
+.cc-atlas { position: absolute; inset: 0; overflow: hidden; pointer-events: none }
+.cc-atlas-layer { position: absolute; inset: 0; opacity: .65; transform: scale(1); background: rgb(52, 65, 73) }
+.cc-atlas-back { opacity: .5 }
+
+/*! From Uiverse.io by Nawsome - https://uiverse.io/Nawsome/spicy-wolverine-85
+ * MIT License, Copyright (c) Nawsome */
+.cc-memory-loader { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #d5ddeb }
+.cc-loader-plate { position: relative; display: block; flex: none; width: 54px; height: 48px; background: #e4edff; border-radius: 10px; overflow: hidden }
+.cc-loader-stairs { position: absolute; width: 75px; height: 100px; left: 9px; bottom: 8px; transform-origin: left bottom; transform: scale(.51) }
+.cc-loader-bar { position: absolute; bottom: 0; width: 10px; height: 50%; background: black; transform-origin: center bottom; box-shadow: 1px 1px 0 rgba(0,0,0,.2); animation: cc-loader-step 4s infinite }
+.cc-loader-bar:nth-child(1) { left: 0; --from: .2; --to: 1 }
+.cc-loader-bar:nth-child(2) { left: 15px; --from: .4; --to: .8 }
+.cc-loader-bar:nth-child(3) { left: 30px; --from: .6; --to: .6 }
+.cc-loader-bar:nth-child(4) { left: 45px; --from: .8; --to: .4 }
+.cc-loader-bar:nth-child(5) { left: 60px; --from: 1; --to: .2 }
+@keyframes cc-loader-step {
+  0%, 40%, 100% { transform: scaleY(var(--from)) }
+  50%, 90% { transform: scaleY(var(--to)) }
+}
+.cc-loader-ball { position: absolute; bottom: 10px; left: 0; width: 10px; height: 10px; border-radius: 50%; background: rgb(44,143,255); animation: cc-loader-bounce 4s infinite }
+@keyframes cc-loader-bounce {
+  0%, 100% { transform: translate(0, 0) }
+  5% { transform: translate(8px, -14px) }
+  10% { transform: translate(15px, -10px) }
+  17% { transform: translate(23px, -24px) }
+  20% { transform: translate(30px, -20px) }
+  27% { transform: translate(38px, -34px) }
+  30% { transform: translate(45px, -30px) }
+  37% { transform: translate(53px, -44px) }
+  40% { transform: translate(60px, -40px) }
+  50% { transform: translate(60px, 0) }
+  57% { transform: translate(53px, -14px) }
+  60% { transform: translate(45px, -10px) }
+  67% { transform: translate(37px, -24px) }
+  70% { transform: translate(30px, -20px) }
+  77% { transform: translate(22px, -34px) }
+  80% { transform: translate(15px, -30px) }
+  87% { transform: translate(7px, -44px) }
+  90% { transform: translate(0, -40px) }
+}
+
+/*! From Uiverse.io by Lakshay-art - https://uiverse.io/Lakshay-art/curvy-earwig-22
+ * MIT License, Copyright (c) Lakshay-art (Lakshay Gupta) */
+.cc-search { position: relative; isolation: isolate; flex: 1; min-width: 0; display: grid; place-items: center; height: 62px }
+.cc-search-grid { position: absolute; inset: -2px -4px; z-index: -2; pointer-events: none; background: linear-gradient(to right,#0f0f10 1px,transparent 1px),linear-gradient(to bottom,#0f0f10 1px,transparent 1px); background-size: 1rem 1rem; filter: blur(1px) }
+.cc-search-glow, .cc-search-dark, .cc-search-white, .cc-search-border {
+  position: absolute; z-index: -1; pointer-events: none; overflow: hidden; border-radius: 12px;
+  width: 100%; height: 65px; filter: blur(3px);
+}
+.cc-search-glow { width: calc(100% + 14px); height: 70px; filter: blur(30px); opacity: .4; --angle: 60deg; --ink: conic-gradient(#000,#402fb5 5%,#000 38%,#000 50%,#cf30aa 60%,#000 87%) }
+.cc-search-dark { --angle: 82deg; --ink: conic-gradient(transparent,#18116a,transparent 10%,transparent 50%,#6e1b60,transparent 60%) }
+.cc-search-white { width: calc(100% - 5px); height: 63px; border-radius: 10px; filter: blur(2px); --angle: 83deg; --ink: conic-gradient(transparent,#a099d8,transparent 8%,transparent 50%,#dfa2da,transparent 58%) }
+.cc-search-border { width: calc(100% - 9px); height: 59px; border-radius: 11px; filter: blur(.5px); --angle: 70deg; --ink: conic-gradient(#1c191c,#402fb5 5%,#1c191c 14%,#1c191c 50%,#cf30aa 60%,#1c191c 64%) }
+.cc-search-glow::before, .cc-search-dark::before, .cc-search-white::before, .cc-search-border::before, .cc-search-action-border::before {
+  content: ''; position: absolute; top: 50%; left: 50%; width: 600px; height: 600px;
+  transform: translate(-50%,-50%) rotate(calc(var(--angle) + var(--turn, 0deg))); background: var(--ink);
+  transition: transform 2s;
+}
+.cc-search-glow::before { width: 999px; height: 999px }
+.cc-search-white::before { filter: brightness(1.4) }
+.cc-search-border::before { filter: brightness(1.3) }
+.cc-search:hover { --turn: -180deg }
+.cc-search:focus-within { --turn: 360deg }
+.cc-search:focus-within > span::before { transition-duration: 4s }
+.cc-search-main { position: relative; width: calc(100% - 11px) }
+.cc-search-input { display: block; width: 100%; height: 56px; padding: 0 52px 0 46px; border: 0; border-radius: 10px; background: #010201; color: white; font-size: 14px }
+.cc-search-input::placeholder { color: #c0b9c0 }
+.cc-search-input:focus { outline: none }
+.cc-search-mask, .cc-search-pink { position: absolute; pointer-events: none; height: 20px }
+.cc-search-mask { width: 58px; top: 18px; left: 109px; background: linear-gradient(90deg, transparent, black) }
+.cc-search-main:focus-within > .cc-search-mask { display: none }
+.cc-search-pink { width: 30px; top: 10px; left: 5px; background: #cf30aa; filter: blur(20px); opacity: .8; transition: opacity 2s }
+.cc-search-main:hover > .cc-search-pink { opacity: 0 }
+.cc-search-icon { position: absolute; left: 14px; top: 16px; pointer-events: none }
+.cc-search-action-border, .cc-search-action { position: absolute; border-radius: 10px; overflow: hidden }
+.cc-search-action-border { width: 40px; height: 42px; right: 7px; top: 7px }
+.cc-search-action-border::before {
+  --ink: conic-gradient(transparent,#3d3a4f,transparent 50%,transparent 50%,#3d3a4f,transparent);
+  filter: brightness(1.35); animation: cc-search-rim 4s linear infinite;
+}
+@keyframes cc-search-rim { from { transform: translate(-50%,-50%) rotate(90deg) } to { transform: translate(-50%,-50%) rotate(450deg) } }
+.cc-search-action { right: 8px; top: 8px; width: 38px; height: 40px; display: grid; place-items: center; color: #e3dded; background: linear-gradient(180deg,#161329,black,#1d1b4b); border: 1px solid transparent }
+.cc-search-action:disabled { color: #8a8099 }
+.cc-search-action:enabled:hover { color: white; border-color: #aa8cdb }
+@media (prefers-reduced-motion: reduce) {
+  .cc-attention-card::before, .cc-loader-ball, .cc-loader-bar, .cc-search-action-border::before { animation-play-state: paused }
+  .cc-search *, .cc-search *::before, .cc-switch-slider, .cc-switch-slider::before { transition-duration: 0s !important }
+}

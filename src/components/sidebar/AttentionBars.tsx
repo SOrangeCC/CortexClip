@@ -1,3 +1,5 @@
+/*! From Uiverse.io by bhaveshxrawat - https://uiverse.io/bhaveshxrawat/dangerous-quail-58
+ * MIT License, Copyright (c) bhaveshxrawat (Bhavesh Rawat) */
 import { TrendingUp } from 'lucide-react'
 import type { AttentionItem } from '../../lib/attention'
 import { useEasedList } from '../../lib/useEased'
@@ -10,7 +12,8 @@ interface Props {
 export function AttentionBars({ items }: Props) {
   const eased = useEasedList(items.map((i) => i.value), 700)
   return (
-    <div className="glass rounded-xl p-3.5">
+    <section className="cc-attention-card" aria-label="个人注意力偏好">
+      <div className="cc-attention-content">
       <div className="mb-2.5 flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-200">
           <TrendingUp size={13} className="text-cyanx" />
@@ -41,6 +44,7 @@ export function AttentionBars({ items }: Props) {
           </div>
         ))}
       </div>
-    </div>
+      </div>
+    </section>
   )
 }

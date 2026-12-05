@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ArrowRight, BedDouble, CheckSquare, Copy, Loader2, Square, X } from 'lucide-react'
+import { ArrowRight, BedDouble, CheckSquare, Copy, Square, X } from 'lucide-react'
+import { MemoryLoader } from '../MemoryLoader'
 import type { ConsolidateResult } from '../../types'
 import { consolidationMarkdown } from '../../lib/consolidate'
 import { useEasedNumber } from '../../lib/useEased'
@@ -72,8 +73,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
 
         {busy || !data || !stats ? (
           <div className="flex flex-col items-center gap-3 py-24 text-[13px] text-slate-300">
-            <Loader2 size={28} className="animate-spin text-violetx" />
-            正在回放今日 360 帧原始采集，提炼高价值情景记忆…
+            <MemoryLoader>正在回放采集片段，提炼高价值情景记忆…</MemoryLoader>
           </div>
         ) : (
           <div className="scroll-thin space-y-5 overflow-y-auto p-5">
