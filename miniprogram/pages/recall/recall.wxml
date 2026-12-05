@@ -1,0 +1,171 @@
+<view class="cc-page">
+  <!-- 分段切换器 -->
+  <view class="seg-wrap">
+    <view
+      class="seg-item {{activeTab === 'recall' ? 'seg-active' : ''}}"
+      data-tab="recall"
+      bindtap="onTabSwitch"
+    >
+      <text>语义召回</text>
+    </view>
+    <view
+      class="seg-item {{activeTab === 'consolidate' ? 'seg-active' : ''}}"
+      data-tab="consolidate"
+      bindtap="onTabSwitch"
+    >
+      <text>睡眠巩固</text>
+    </view>
+  </view>
+
+  <!-- 语义召回视图 -->
+  <view wx:if="{{activeTab === 'recall'}}">
+    <view class="cc-card search-card">
+      <view class="cc-section-header">
+        <text class="cc-section-title">情景语义召回</text>
+        <text class="cc-section-sub">{{mode === 'live' ? 'PC 实时检索' : '演示引擎'}}</text>
+      </view>
+
+      <view class="search-box">
+        <input
+          class="search-input"
+          value="{{query}}"
+          placeholder="输入想回忆的画面、报错或参数…"
+          confirm-type="search"
+          bindinput="onQueryInput"
+          bindconfirm="onRunRecall"
+        />
+        <view class="search-btn" bindtap="onRunRecall">
+          <text>{{recalling ? '检索中' : '召回'}}</text>
+        </view>
+      </view>
+
+      <view class="demo-queries-label">
+        <text>一键路演问句</text>
+      </view>
+      <view class="demo-pills">
+        <view
+          wx:for="{{demoQueries}}"
+          wx:key="*this"
+          class="query-pill {{query === item ? 'query-pill-active' : ''}}"
+          data-q="{{item}}"
+          bindtap="onDemoQueryTap"
+        >
+          <text>{{item}}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 回答摘要卡 -->
+    <view wx:if="{{recallResult.answer}}" class="cc-card answer-card">
+      <view class="answer-head">
+        <text class="cc-badge cc-badge-blue">Cortex 记忆回答</text>
+      </view>
+      <text class="answer-text">{{recallResult.answer}}</text>
+    </view>
+
+    <!-- Top-3 命中切片卡片 -->
+    <view wx:if="{{recallHits.length > 0}}">
+      <view class="cc-section-header hits-header">
+        <text class="cc-section-title">相关记忆切片（Top {{recallHits.length}}）</text>
+        <text class="cc-section-sub">点击查看切片详情</text>
+      </view>
+
+      <view
+        wx:for="{{recallHits}}"
+        wx:key="event_id"
+        class="cc-card hit-card"
+        data-id="{{item.event_id}}"
+        bindtap="onOpenEvent"
+      >
+        <view class="hit-top">
+          <view class="hit-left">
+            <text class="hit-rank cc-tabular">#{{index + 1}}</text>
+            <text class="hit-time cc-tabular">{{item.time}}</text>
+            <text class="hit-app">{{item.app}}</text>
+          </view>
+          <text class="cc-badge cc-badge-cyan cc-tabular">匹配度 {{item.scorePct}}%</text>
+        </view>
+
+        <text wx:if="{{item.window_title}}" class="hit-title">{{item.window_title}}</text>
+        <text class="hit-reason">{{item.reason}}</text>
+        <view class="hit-foot">
+          <text class="hit-link">查看切片详情 ›</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 睡眠巩固视图 -->
+  <view wx:else>
+    <!-- 3 项压缩统计卡 -->
+    <view class="stats-grid">
+      <view class="cc-card stat-card">
+        <text class="stat-val cc-tabular">{{consolidation.compression_stats.raw_frames}}</text>
+        <text class="stat-label">原始采样帧</text>
+      </view>
+      <view class="cc-card stat-card">
+        <text class="stat-val stat-blue cc-tabular">{{consolidation.compression_stats.memories}}</text>
+        <text class="stat-label">提炼记忆</text>
+      </view>
+      <view class="cc-card stat-card">
+        <text class="stat-val stat-green cc-tabular">{{consolidation.compression_stats.redundancy_percent}}%</text>
+        <text class="stat-label">冗余压缩率</text>
+      </view>
+    </view>
+
+    <!-- 因果回顾故事线 -->
+    <view class="cc-section-header hits-header">
+      <text class="cc-section-title">因果回顾日志</text>
+      <text class="cc-section-sub">点击事件跳转详情</text>
+    </view>
+
+    <view wx:if="{{consolidating}}" class="cc-card cc-empty">
+      <text>正在整理睡眠巩固报告…</text>
+    </view>
+
+    <view
+      wx:for="{{consolidation.storyline}}"
+      wx:key="event_id"
+      class="cc-card story-card"
+      data-id="{{item.event_id}}"
+      bindtap="onOpenEvent"
+    >
+      <view class="story-top">
+        <text class="cc-badge cc-badge-blue cc-tabular">{{item.time}}</text>
+        <text class="story-jump">切片 #{{item.event_id}} ›</text>
+      </view>
+      <text class="story-title">{{item.title}}</text>
+      <text class="story-detail">{{item.detail}}</text>
+    </view>
+
+    <!-- 提取待办事项 -->
+    <view class="cc-section-header hits-header">
+      <text class="cc-section-title">提取的待办事项</text>
+      <text class="cc-section-sub">{{consolidation.todos.length}} 条行动项</text>
+    </view>
+
+    <view wx:if="{{consolidation.todos.length === 0}}" class="cc-card cc-empty">
+      <text>本会话暂无提取到的待办事项</text>
+    </view>
+
+    <view wx:else class="cc-card todos-card">
+      <view
+        wx:for="{{consolidation.todos}}"
+        wx:key="id"
+        class="todo-item"
+        data-id="{{item.event_id}}"
+        bindtap="onOpenEvent"
+      >
+        <view class="todo-box"></view>
+        <view class="todo-content">
+          <text class="todo-text">{{item.text}}</text>
+          <text class="todo-src">来源：切片 #{{item.event_id}} ›</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="cc-readonly-foot">
+    <text>CortexClip 只读展示模式 · 零手机数据采集</text>
+  </view>
+</view>

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
 import time
 from contextlib import asynccontextmanager
+from io import BytesIO
 from pathlib import Path
 from threading import RLock
 from typing import Annotated
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from anyio import CancelScope
 from fastapi import Body, FastAPI, HTTPException, Query, Request, Response
@@ -44,6 +47,41 @@ _TERMINAL_SLOT = re.compile(
     r'<script\s+id="terminal-document"\s+type="application/json">([\s\S]*?)</script>',
     re.IGNORECASE,
 )
+_SHOWCASE_GET_RE = re.compile(
+    r"^/api/sessions/[^/]+/(?:timeline|graph|proactive-hint|consolidate|frames/[^/]+)$"
+)
+_SHOWCASE_FRAME_RE = re.compile(r"^/api/sessions/([^/]+)/frames/([^/]+)$")
+_SHOWCASE_POST_RE = re.compile(r"^/api/sessions/[^/]+/recall$")
+
+
+def _is_showcase_readonly_route(method: str, path: str) -> bool:
+    verb = method.upper()
+    if verb == "OPTIONS":
+        return path.startswith("/api/")
+    if verb == "GET":
+        return (
+            path in {"/api/sessions", "/api/hardware/status", "/api/hardware/session"}
+            or _SHOWCASE_GET_RE.fullmatch(path) is not None
+        )
+    if verb == "HEAD":
+        return _SHOWCASE_FRAME_RE.fullmatch(path) is not None
+    if verb == "POST":
+        return _SHOWCASE_POST_RE.fullmatch(path) is not None
+    return False
+
+
+def _resize_frame_jpeg(path: Path, width: int, quality: int) -> bytes | None:
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            rgb = img.convert("RGB")
+            rgb.thumbnail((width, width))
+            buf = BytesIO()
+            rgb.save(buf, format="JPEG", quality=quality)
+            return buf.getvalue()
+    except Exception:
+        return None
 
 
 def _ascii_short(text: str, fallback: str = "CORTEX READY", max_len: int = 20) -> str:
@@ -80,6 +118,33 @@ def create_app(root: Path | None = None) -> FastAPI:
     hardware_seq: int = 0
     hardware_action: str = ""
     ui_session_id: str | None = None
+    showcase_enabled = os.environ.get("CORTEX_SHOWCASE_ENABLE") == "1"
+    showcase_token = (os.environ.get("CORTEX_SHOWCASE_TOKEN") or "").strip()
+    showcase_hosts = {
+        (urlsplit(f"//{h.strip()}").hostname or h.strip()).lower()
+        for h in (os.environ.get("CORTEX_SHOWCASE_HOSTS") or "").split(",")
+        if h.strip()
+    }
+    showcase_public_origin = (os.environ.get("CORTEX_SHOWCASE_PUBLIC_ORIGIN") or "").strip().rstrip("/")
+
+    def sign_frame(session_id: str, filename: str, exp: int) -> str:
+        return hmac.new(
+            showcase_token.encode("utf-8"),
+            f"{session_id}:{filename}:{exp}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:32]
+
+    def verify_frame_sig(session_id: str, filename: str, exp_raw: str | None, sig: str | None) -> bool:
+        if not (showcase_enabled and showcase_token) or not isinstance(sig, str) or not sig:
+            return False
+        try:
+            exp = int(exp_raw) if exp_raw is not None else -1
+        except (TypeError, ValueError):
+            return False
+        if exp < int(time.time()):
+            return False
+        expected = sign_frame(session_id, filename, exp)
+        return hmac.compare_digest(expected, sig)
 
     def set_hardware_mode(mode: str, msg: str, duration: float = HARDWARE_OVERRIDE_SECONDS) -> None:
         nonlocal override_mode, override_until, override_msg
@@ -163,29 +228,79 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     @app.middleware("http")
     async def require_local_origin(request: Request, call_next):
-        # CORS only controls which pages can read the response. A foreign
-        # page can still send a simple request to a loopback service.
-        origin = request.headers.get("origin")
-        referrer = request.headers.get("referer")
-        try:
-            parsed = urlsplit(referrer) if referrer else None
-            local_referrer = parsed is not None and bool(
-                re.fullmatch(LOCAL_ORIGIN, f"{parsed.scheme}://{parsed.netloc}")
-            )
-        except ValueError:
-            local_referrer = False
-        if (request.url.hostname not in LOOPBACK_HOSTS
-                or (origin and not re.fullmatch(LOCAL_ORIGIN, origin))
-                or (referrer and not local_referrer)
-                or (request.headers.get("sec-fetch-site") == "cross-site" and not (origin or local_referrer))):
-            return Response(status_code=403)
+        async def reject(status_code: int) -> Response:
+            # Drain small request bodies before replying early so Windows/h11
+            # sockets do not send a TCP RST while the client is still reading.
+            try:
+                content_length = int(request.headers.get("content-length") or 0)
+            except ValueError:
+                content_length = 0
+            if 0 < content_length <= 65_536:
+                try:
+                    await request.body()
+                except Exception:  # noqa: BLE001
+                    pass
+            return Response(status_code=status_code)
+
+        auth_header = request.headers.get("authorization") or ""
+        if auth_header[:7].lower() == "bearer ":
+            candidate_token = auth_header[7:].strip()
+        else:
+            candidate_token = (request.headers.get("x-cortex-showcase-token") or "").strip()
+        hostname = (request.url.hostname or "").lower()
+        is_showcase_req = (
+            (hostname not in LOOPBACK_HOSTS)
+            or bool(candidate_token)
+            or (request.query_params.get("sig") is not None)
+        )
+        if not is_showcase_req:
+            # CORS only controls which pages can read the response. A foreign
+            # page can still send a simple request to a loopback service.
+            origin = request.headers.get("origin")
+            referrer = request.headers.get("referer")
+            try:
+                parsed = urlsplit(referrer) if referrer else None
+                local_referrer = parsed is not None and bool(
+                    re.fullmatch(LOCAL_ORIGIN, f"{parsed.scheme}://{parsed.netloc}")
+                )
+            except ValueError:
+                local_referrer = False
+            if (request.url.hostname not in LOOPBACK_HOSTS
+                    or (origin and not re.fullmatch(LOCAL_ORIGIN, origin))
+                    or (referrer and not local_referrer)
+                    or (request.headers.get("sec-fetch-site") == "cross-site" and not (origin or local_referrer))):
+                return await reject(403)
+            return await call_next(request)
+
+        if not (showcase_enabled and showcase_token):
+            return await reject(403)
+        if hostname not in LOOPBACK_HOSTS and "*" not in showcase_hosts and hostname not in showcase_hosts:
+            return await reject(403)
+        if not _is_showcase_readonly_route(request.method, request.url.path):
+            return await reject(403)
+        if request.method == "OPTIONS":
+            return await call_next(request)
+
+        authorized = bool(candidate_token) and hmac.compare_digest(candidate_token, showcase_token)
+        if not authorized and request.method in {"GET", "HEAD"}:
+            frame_match = _SHOWCASE_FRAME_RE.fullmatch(request.url.path)
+            if frame_match is not None:
+                authorized = verify_frame_sig(
+                    unquote(frame_match.group(1)),
+                    unquote(frame_match.group(2)),
+                    request.query_params.get("exp"),
+                    request.query_params.get("sig"),
+                )
+        if not authorized:
+            return await reject(401)
+        request.state.showcase = True
         return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=LOCAL_ORIGIN,
         allow_methods=["GET", "HEAD", "POST", "DELETE"],
-        allow_headers=["Content-Type"],
+        allow_headers=["Content-Type", "Authorization", "X-Cortex-Showcase-Token"],
         expose_headers=["X-Cortex-Session", "X-Cortex-Hardware-Seq", "X-Cortex-Hardware-Action"],
     )
     prefix = "/api/sessions/{session_id}"
@@ -257,6 +372,17 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.get(prefix + "/timeline")
     def timeline(session_id: str, request: Request, response: Response):
         reader = session(session_id, response)
+        if getattr(request.state, "showcase", False):
+            origin = showcase_public_origin or str(request.base_url).rstrip("/")
+            events = reader.timeline(origin, player_offsets=True)
+            for event in events:
+                frame_path = event.get("frame_path")
+                if frame_path:
+                    filename = unquote(frame_path.split("?", 1)[0].rsplit("/", 1)[-1])
+                    exp = int(time.time()) + 900
+                    sig = sign_frame(reader.session_id, filename, exp)
+                    event["frame_path"] = f"{frame_path}?exp={exp}&sig={sig}&w=480"
+            return events
         origin = str(request.base_url).rstrip("/")
         # The existing browser player consumes clip-relative seconds. The
         # standalone JSON contract uses local HH:MM:SS for transcript times.
@@ -288,6 +414,15 @@ def create_app(root: Path | None = None) -> FastAPI:
     def graph(session_id: str, response: Response):
         return search.graph(session(session_id, response).timeline())
 
+    @app.get(prefix + "/consolidate")
+    def consolidate_readonly(session_id: str, response: Response):
+        reader = session(session_id, response)
+        with reader.lock:
+            result = search.consolidate(reader.timeline(), reader.stats()["events"])
+        stats = result["compression_stats"]
+        stats["ratio"] = stats["redundancy_percent"]
+        return result
+
     @app.post(prefix + "/consolidate")
     def consolidate(session_id: str, request: Request, response: Response):
         reader = session(session_id, response)
@@ -307,13 +442,26 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     @app.get(prefix + "/frames/{filename}")
     @app.head(prefix + "/frames/{filename}", include_in_schema=False)
-    async def frame(session_id: str, filename: str, response: Response, request: Request):
+    async def frame(
+        session_id: str,
+        filename: str,
+        response: Response,
+        request: Request,
+        w: int | None = Query(default=None, ge=64, le=1920),
+        q: int = Query(default=78, ge=30, le=95),
+    ):
         reader = await run_in_threadpool(session, session_id, response, fallback=False)
         path = media_file(reader.directory, f"frames/{filename}", "frames")
         if not path or path.suffix.lower() not in {".jpg", ".jpeg", ".png"} or not path.is_file():
             raise HTTPException(404, "Frame not found")
         if await run_in_threadpool(reader.purge_pending, path):
             raise HTTPException(404, "Frame not found")
+        if w is not None and request.method == "GET":
+            resized = await run_in_threadpool(_resize_frame_jpeg, path, w, q)
+            if resized is not None:
+                headers = {k: v for k, v in response.headers.items() if k.lower() != "cache-control"}
+                headers["Cache-Control"] = "private, max-age=300"
+                return Response(content=resized, media_type="image/jpeg", headers=headers)
         static = StaticFiles(directory=reader.directory / "frames")
         result = await static.get_response(filename, request.scope)
         result.headers.update(response.headers)
@@ -506,4 +654,6 @@ app = create_app()
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    host = os.environ.get("CORTEX_HOST", "127.0.0.1")
+    port = int(os.environ.get("CORTEX_PORT", "8000"))
+    uvicorn.run(app, host=host, port=port)

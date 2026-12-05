@@ -1,0 +1,119 @@
+<view class="cc-page">
+  <view wx:if="{{!event}}" class="cc-card cc-empty">
+    <text>{{loading ? '正在加载记忆切片…' : '未找到该记忆切片'}}</text>
+  </view>
+
+  <block wx:else>
+    <!-- 关键帧预览 -->
+    <view class="cc-card preview-card">
+      <view wx:if="{{mode === 'live' && event.frame_path && !imageError}}" class="live-frame-wrap" bindtap="onPreviewImage">
+        <image class="live-frame-img" mode="aspectFit" src="{{event.frame_path}}" binderror="onFrameError" />
+        <view class="frame-tip">
+          <text>点击预览高清关键帧</text>
+        </view>
+      </view>
+
+      <view wx:else class="demo-frame" style="border-top: 8rpx solid {{event.appColor}};">
+        <view class="df-head">
+          <view class="df-dots">
+            <view class="df-dot df-red"></view>
+            <view class="df-dot df-yellow"></view>
+            <view class="df-dot df-green"></view>
+          </view>
+          <text class="df-app" style="color: {{event.appColor}};">{{event.app}} · {{event.kindLabel}}</text>
+          <text class="df-dur cc-tabular">{{event.duration}}s</text>
+        </view>
+        <text class="df-window">{{event.window_title}}</text>
+        <view class="df-quote">
+          <text class="df-quote-text">{{event.summary}}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 既视感主动唤醒卡片 -->
+    <view wx:if="{{hint.triggered}}" class="cc-card dejavu-card">
+      <view class="dv-top">
+        <view class="dv-title-row">
+          <text class="cc-badge cc-badge-coral">既视感主动唤醒</text>
+          <text class="cc-badge cc-badge-amber cc-tabular">相似度 {{hint.simPct}}%</text>
+        </view>
+        <text class="dv-ref cc-tabular">关联切片 #{{hint.related_event_id}}</text>
+      </view>
+
+      <text class="dv-msg">{{hint.message}}</text>
+
+      <view wx:if="{{hint.shared_keywords && hint.shared_keywords.length > 0}}" class="dv-kws">
+        <text class="dv-kw-label">共同关键词：</text>
+        <text wx:for="{{hint.shared_keywords}}" wx:key="*this" class="cc-chip dv-chip">{{item}}</text>
+      </view>
+
+      <view class="cc-btn cc-btn-primary dv-btn" bindtap="onJumpRelated">
+        <text>回溯历史切片 #{{hint.related_event_id}} ›</text>
+      </view>
+    </view>
+
+    <!-- 标题、摘要与关键词 -->
+    <view class="cc-card info-card">
+      <view class="info-badges">
+        <text class="cc-badge {{event.badgeClass}}">{{event.toneName}}</text>
+        <text class="info-kind">{{event.kindLabel}}</text>
+        <text wx:if="{{event.is_starred}}" class="cc-badge cc-badge-violet">★ 已巩固</text>
+        <text class="info-time cc-tabular">{{event.fullTime}}</text>
+      </view>
+
+      <text class="info-title">{{event.window_title}}</text>
+      <text class="info-sub cc-tabular">应用：{{event.app}} · 切片时长 {{event.duration}} 秒 · 当前强度 {{event.strengthPct}}%</text>
+
+      <view class="summary-box">
+        <text class="summary-label">VLM 情景摘要</text>
+        <text class="summary-body">{{event.summary}}</text>
+      </view>
+
+      <view class="kw-section">
+        <text class="summary-label">关键词标签</text>
+        <view class="kw-list">
+          <text wx:for="{{event.keywords}}" wx:key="*this" class="cc-chip">{{item}}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 三维显著度评分条 -->
+    <view class="cc-card salience-card">
+      <view class="cc-section-header">
+        <text class="cc-section-title">三维显著度评估</text>
+        <text class="salience-total cc-tabular" style="color: {{event.color}};">综合 {{event.saliencePct}}%</text>
+      </view>
+
+      <view wx:for="{{salienceBars}}" wx:key="key" class="sal-row">
+        <view class="sal-head">
+          <text class="sal-name">{{item.label}}</text>
+          <text class="sal-val cc-tabular">{{item.pct}}%</text>
+        </view>
+        <view class="cc-progress-track">
+          <view class="cc-progress-fill" style="width: {{item.pct}}%; background: {{item.color}};"></view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 对齐 ASR 语音转录列表 -->
+    <view class="cc-card asr-card">
+      <view class="cc-section-header">
+        <text class="cc-section-title">对齐语音转录（ASR）</text>
+        <text class="cc-section-sub cc-tabular">{{asrRows.length}} 段</text>
+      </view>
+
+      <view wx:if="{{asrRows.length === 0}}" class="asr-empty">
+        <text>该切片无语音转录内容</text>
+      </view>
+
+      <view wx:for="{{asrRows}}" wx:key="index" class="asr-row">
+        <text class="asr-time cc-tabular">{{item.mmss}}</text>
+        <text class="asr-text">{{item.text}}</text>
+      </view>
+    </view>
+  </block>
+
+  <view class="cc-readonly-foot">
+    <text>CortexClip 只读切片视图 · 不修改电脑端记忆库</text>
+  </view>
+</view>

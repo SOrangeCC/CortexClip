@@ -1,0 +1,9 @@
+{
+  "desc": "CortexClip Showcase Read-Only Mini Program",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

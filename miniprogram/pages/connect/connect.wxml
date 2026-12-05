@@ -1,0 +1,100 @@
+<view class="cc-page">
+  <!-- 模式切换 -->
+  <view class="cc-card">
+    <view class="cc-section-header">
+      <text class="cc-section-title">数据模式</text>
+      <text class="cc-badge {{mode === 'live' ? 'cc-badge-emerald' : 'cc-badge-cyan'}}">
+        {{mode === 'live' ? 'Live 实时只读' : 'Demo 演示快照'}}
+      </text>
+    </view>
+
+    <view class="mode-grid">
+      <view
+        class="mode-option {{mode === 'demo' ? 'mode-option-active' : ''}}"
+        data-mode="demo"
+        bindtap="onModeSelect"
+      >
+        <text class="mo-title">本地演示 (Demo)</text>
+        <text class="mo-desc">内置 12 条 CUDA OOM 因果链，无需联网即可体验</text>
+      </view>
+      <view
+        class="mode-option {{mode === 'live' ? 'mode-option-active' : ''}}"
+        data-mode="live"
+        bindtap="onModeSelect"
+      >
+        <text class="mo-title">连接电脑 (Live)</text>
+        <text class="mo-desc">局域网只读同步 PC 记忆库、关键帧与 ESP32 状态</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- Live 连接配置 -->
+  <view class="cc-card">
+    <view class="cc-section-header">
+      <text class="cc-section-title">PC 终端连接配置</text>
+      <text class="cc-section-sub">仅用于 GET/只读召回请求</text>
+    </view>
+
+    <view class="field-group">
+      <text class="field-label">PC 后端地址（Base URL）</text>
+      <input
+        class="field-input"
+        value="{{baseUrl}}"
+        placeholder="例如 http://192.168.1.23:8000"
+        bindinput="onBaseUrlInput"
+      />
+    </view>
+
+    <view class="field-group">
+      <view class="field-label-row">
+        <text class="field-label">只读展示 Token（Showcase Token）</text>
+        <text class="toggle-eye" bindtap="onToggleToken">{{showToken ? '隐藏' : '显示'}}</text>
+      </view>
+      <input
+        class="field-input"
+        password="{{!showToken}}"
+        value="{{token}}"
+        placeholder="与电脑端 CORTEX_SHOWCASE_TOKEN 一致"
+        bindinput="onTokenInput"
+      />
+    </view>
+
+    <view class="btn-row">
+      <button class="cc-btn cc-btn-secondary btn-half" loading="{{testing}}" bindtap="onTestConnection">
+        测试连接
+      </button>
+      <button class="cc-btn cc-btn-primary btn-half" bindtap="onSave">
+        保存并应用
+      </button>
+    </view>
+
+    <view wx:if="{{testResult}}" class="test-box {{testResult.ok ? 'test-ok' : 'test-err'}}">
+      <text class="test-title">{{testResult.title}}</text>
+      <text class="test-detail">{{testResult.detail}}</text>
+    </view>
+  </view>
+
+  <!-- 微信测试号配置提示 -->
+  <view class="cc-card">
+    <view class="cc-section-header">
+      <text class="cc-section-title">微信测试号使用说明</text>
+    </view>
+    <view class="tip-list">
+      <text class="tip-item">1. 开发者工具调试：打开右上角「详情」→「本地设置」，勾选「不校验合法域名、web-view（业务域名）、TLS 版本以及 HTTPS 证书」。</text>
+      <text class="tip-item">2. 真机预览：手机与电脑需在同一局域网；在真机小程序右上角「···」→「打开调试」后重启，Base URL 填写电脑局域网 IP（如 http://192.168.1.23:8000），勿填 127.0.0.1。</text>
+      <text class="tip-item">3. 电脑端需以 Showcase 只读模式启动后端，并配置 CORTEX_SHOWCASE_ENABLE=1 与 CORTEX_SHOWCASE_TOKEN。</text>
+    </view>
+  </view>
+
+  <!-- 显式只读隐私声明 -->
+  <view class="cc-card privacy-card">
+    <view class="cc-section-header">
+      <text class="cc-section-title">隐私与权限声明</text>
+      <text class="cc-badge cc-badge-emerald">零采集</text>
+    </view>
+    <text class="privacy-strong">本小程序仅做只读展示，不采集手机任何数据</text>
+    <text class="privacy-desc">
+      不申请或调用麦克风、相机、相册、定位、蓝牙等任何手机端权限；不提供录制、删除、星标修改或导出等写操作，所有连接配置仅保存在本机微信缓存中。
+    </text>
+  </view>
+</view>

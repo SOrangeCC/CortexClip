@@ -1,0 +1,38 @@
+{
+  "pages": [
+    "pages/timeline/timeline",
+    "pages/graph/graph",
+    "pages/recall/recall",
+    "pages/detail/detail",
+    "pages/connect/connect"
+  ],
+  "window": {
+    "navigationBarBackgroundColor": "#F2F2F7",
+    "navigationBarTitleText": "CortexClip",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#F2F2F7",
+    "backgroundTextStyle": "dark"
+  },
+  "tabBar": {
+    "color": "#8E8E93",
+    "selectedColor": "#007AFF",
+    "backgroundColor": "#F9F9F9",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/timeline/timeline",
+        "text": "时间轴"
+      },
+      {
+        "pagePath": "pages/graph/graph",
+        "text": "星图"
+      },
+      {
+        "pagePath": "pages/recall/recall",
+        "text": "召回"
+      }
+    ]
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

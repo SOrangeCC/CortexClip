@@ -1,0 +1,212 @@
+<view class="cc-page">
+  <!-- 顶部状态与连接栏 -->
+  <view class="cc-card top-bar">
+    <view class="top-row">
+      <view class="top-left">
+        <view class="mode-pill {{mode === 'live' ? 'mode-live' : 'mode-demo'}}" bindtap="onModePillTap">
+          <view class="mode-dot {{mode === 'live' ? 'dot-live' : 'dot-demo'}}"></view>
+          <text>{{mode === 'live' ? '实时只读' : '演示模式'}}</text>
+        </view>
+
+        <picker
+          wx:if="{{mode === 'live' && sessionIds.length > 0}}"
+          mode="selector"
+          range="{{sessionIds}}"
+          value="{{sessionIndex}}"
+          bindchange="onSessionChange"
+        >
+          <view class="session-pill">
+            <text class="session-text">{{sessionId || '选择会话'}}</text>
+            <text class="session-arrow">▾</text>
+          </view>
+        </picker>
+        <view wx:else class="session-pill">
+          <text class="session-text">{{sessionId || 'demo-session-001'}}</text>
+        </view>
+      </view>
+
+      <view class="connect-btn" bindtap="onOpenConnect">
+        <text>连接</text>
+      </view>
+    </view>
+
+    <view class="hw-row">
+      <view class="hw-badge {{hwBadgeClass}}">
+        <text class="hw-mode">{{hardware.m}}</text>
+      </view>
+      <view class="hw-metrics cc-tabular">
+        <text class="hw-metric">s: {{hardware.s}}</text>
+        <text class="hw-sep">·</text>
+        <text class="hw-metric">n: {{hardware.n}}</text>
+        <text wx:if="{{hardware.sim > 0}}" class="hw-sep">·</text>
+        <text wx:if="{{hardware.sim > 0}}" class="hw-metric hw-sim">sim: {{hardware.sim}}%</text>
+      </view>
+      <text class="hw-msg">{{hardware.msg}}</text>
+    </view>
+  </view>
+
+  <!-- 错误提示 -->
+  <view wx:if="{{errorMsg}}" class="cc-card error-card">
+    <text class="error-text">{{errorMsg}}</text>
+    <view class="error-actions">
+      <view class="cc-pill" bindtap="onRetry">重试加载</view>
+      <view class="cc-pill cc-pill-active" bindtap="onOpenConnect">连接设置</view>
+    </view>
+  </view>
+
+  <!-- Canvas 2D 艾宾浩斯记忆波形 -->
+  <view class="cc-card wave-card">
+    <view class="cc-section-header">
+      <view>
+        <text class="cc-section-title">艾宾浩斯记忆波形</text>
+        <text class="wave-count cc-tabular"> · {{events.length}} 条切片</text>
+      </view>
+      <view class="wave-legend">
+        <view class="legend-item">
+          <view class="legend-dot" style="background:#32ADE6;"></view>
+          <text>常规</text>
+        </view>
+        <view class="legend-item">
+          <view class="legend-dot" style="background:#FF3B30;"></view>
+          <text>高显著</text>
+        </view>
+        <view class="legend-item">
+          <view class="legend-dot" style="background:#AF52DE;"></view>
+          <text>巩固</text>
+        </view>
+      </view>
+    </view>
+
+    <view class="wave-wrap">
+      <canvas
+        type="2d"
+        id="waveCanvas"
+        class="wave-canvas"
+        bindtap="onWaveTap"
+      ></canvas>
+    </view>
+
+    <view wx:if="{{selectedSummary}}" class="selected-strip" bindtap="onOpenSelected">
+      <view class="selected-left">
+        <text class="selected-time cc-tabular">{{selectedSummary.time}}</text>
+        <text class="selected-title">{{selectedSummary.title}}</text>
+      </view>
+      <text class="selected-link">详情 ›</text>
+    </view>
+  </view>
+
+  <!-- 遗忘曲线推演滑块 -->
+  <view class="cc-card forget-card">
+    <view class="cc-section-header">
+      <text class="cc-section-title">艾宾浩斯遗忘推演</text>
+      <view class="forget-right">
+        <text class="cc-badge cc-badge-blue cc-tabular">{{forgetLabel}}</text>
+        <text wx:if="{{sliderVal > 0}}" class="reset-link" bindtap="onResetForget">重置</text>
+      </view>
+    </view>
+
+    <slider
+      class="forget-slider"
+      min="0"
+      max="300"
+      step="1"
+      value="{{sliderVal}}"
+      activeColor="#007AFF"
+      backgroundColor="rgba(120,120,128,0.18)"
+      block-size="20"
+      bindchanging="onSliderChanging"
+      bindchange="onSliderChange"
+    />
+
+    <view class="stop-row">
+      <view
+        wx:for="{{forgetStops}}"
+        wx:key="label"
+        class="stop-pill {{activeStopIndex === index ? 'stop-pill-active' : ''}}"
+        data-index="{{index}}"
+        bindtap="onStopTap"
+      >
+        <text>{{item.label}}</text>
+      </view>
+    </view>
+  </view>
+
+  <!-- 记忆切片卡片列表 -->
+  <view class="cc-section-header list-header">
+    <text class="cc-section-title">情景记忆切片</text>
+    <text class="cc-section-sub">点击波峰定位或点卡片看详情</text>
+  </view>
+
+  <view wx:if="{{loading && events.length === 0}}" class="cc-card cc-empty">
+    <text>正在加载记忆切片…</text>
+  </view>
+
+  <view wx:elif="{{events.length === 0}}" class="cc-card cc-empty">
+    <text>当前会话暂无记忆切片</text>
+  </view>
+
+  <view
+    wx:for="{{events}}"
+    wx:key="event_id"
+    class="cc-card slice-card {{selectedId === item.event_id ? 'slice-selected' : ''}}"
+    data-id="{{item.event_id}}"
+    bindtap="onCardTap"
+  >
+    <view class="slice-body">
+      <!-- 左侧缩略图 / 演示视觉卡 -->
+      <view class="slice-thumb" style="border-color: {{item.appColor}}33;">
+        <image
+          wx:if="{{mode === 'live' && item.frame_path && !item.imageError}}"
+          class="slice-thumb-img"
+          mode="aspectFill"
+          src="{{item.frame_path}}"
+          data-id="{{item.event_id}}"
+          binderror="onThumbError"
+        />
+        <view wx:else class="slice-visual" style="background: {{item.appColor}}14;">
+          <view class="visual-bar" style="background: {{item.appColor}};"></view>
+          <text class="visual-mono" style="color: {{item.appColor}};">{{item.appShort}}</text>
+          <text class="visual-kind">{{item.kindLabel}}</text>
+          <text class="visual-dur cc-tabular">{{item.duration}}s</text>
+        </view>
+      </view>
+
+      <!-- 右侧信息 -->
+      <view class="slice-info">
+        <view class="slice-meta">
+          <text class="slice-time cc-tabular">{{item.shortTime}}</text>
+          <view class="app-tag" style="color: {{item.appColor}}; background: {{item.appColor}}18;">
+            <text>{{item.app}}</text>
+          </view>
+          <view wx:if="{{item.is_starred}}" class="cc-badge cc-badge-violet star-tag">
+            <text>★ 已巩固</text>
+          </view>
+          <view wx:elif="{{item.salience_score >= 0.85}}" class="cc-badge cc-badge-coral star-tag">
+            <text>高显著</text>
+          </view>
+        </view>
+
+        <text class="slice-summary">{{item.summary}}</text>
+
+        <view class="kw-row">
+          <text wx:for="{{item.topKeywords}}" wx:for-item="kw" wx:key="*this" class="cc-chip">{{kw}}</text>
+        </view>
+
+        <view class="strength-row">
+          <text class="strength-label">记忆强度</text>
+          <view class="cc-progress-track strength-track">
+            <view
+              class="cc-progress-fill"
+              style="width: {{item.strengthPct}}%; background: {{item.strengthColor}};"
+            ></view>
+          </view>
+          <text class="strength-val cc-tabular" style="color: {{item.strengthColor}};">{{item.strengthPct}}%</text>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="cc-readonly-foot">
+    <text>CortexClip 只读展示模式 · 零手机数据采集</text>
+  </view>
+</view>
