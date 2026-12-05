@@ -15,7 +15,7 @@ interface Props {
 export function EventDetail({ event, onToggleStar, onNotify }: Props) {
   if (!event) {
     return (
-      <div className="glass flex h-full items-center justify-center rounded-xl text-[12.5px] text-slate-500">
+      <div className="glass flex h-full items-center justify-center rounded-xl text-[12.5px] text-label2">
         点击波形上的任意节点，查看该时刻的记忆切片
       </div>
     )
@@ -30,30 +30,30 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
       <div className="scroll-thin flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-full px-2 py-0.5 text-[10.5px] font-medium" style={{ color, background: `${color}26` }}>
+            <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ color, background: `${color}29` }}>
               {eventToneName(event)}
             </span>
-            <span className="text-[11px] text-slate-500">{KIND_LABEL[event.kind]}</span>
-            <span className="ml-auto flex items-center gap-1 font-mono text-[11px] text-slate-400">
-              <Clock size={11} />
+            <span className="text-[12px] text-label2">{KIND_LABEL[event.kind]}</span>
+            <span className="ml-auto flex items-center gap-1 text-[12px] tabular-nums text-label2">
+              <Clock size={12} strokeWidth={1.8} />
               2026-05-16 {event.time}
             </span>
           </div>
-          <h2 className="mt-1.5 text-[14px] font-semibold leading-snug text-slate-100">{event.window_title}</h2>
-          <div className="mt-0.5 text-[11px] text-slate-500">应用：{event.app} · 切片 {event.duration} 秒</div>
+          <h2 className="mt-1.5 text-[15px] font-semibold leading-snug text-label">{event.window_title}</h2>
+          <div className="mt-0.5 text-[12px] text-label2">应用：{event.app} · 切片 {event.duration} 秒</div>
         </div>
 
-        <div className="rounded-xl bg-black/20 p-2.5 shadow-[inset_0_1px_2px_rgba(0,0,0,.2)]">
-          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] font-medium text-slate-400">
+        <div className="rounded-[12px] bg-fill p-3">
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-label2">
             <Sparkles size={11} strokeWidth={1.8} />
             VLM 情景摘要
           </div>
-          <p className="text-[12px] leading-relaxed text-slate-300">{event.summary}</p>
+          <p className="text-[13px] leading-relaxed text-label">{event.summary}</p>
         </div>
 
         <div>
           <div className="label-dim mb-1.5 flex items-center gap-1">
-            <Tag size={10} />
+            <Tag size={11} strokeWidth={1.8} />
             关键词标签
           </div>
           <div className="flex flex-wrap gap-1.5">
@@ -65,9 +65,9 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
 
         <SalienceBars breakdown={event.breakdown} total={event.salience_score} color={color} />
 
-        <div className="flex items-center justify-between rounded-lg bg-white/5 px-2.5 py-1.5 text-[11px]">
-          <span className="text-slate-400">当前记忆强度</span>
-          <span className="font-mono font-semibold" style={{ color: starred ? C.violet : C.cyan }}>
+        <div className="flex items-center justify-between rounded-[12px] bg-fill px-3 py-2 text-[12px]">
+          <span className="text-label2">当前记忆强度</span>
+          <span className="font-semibold tabular-nums" style={{ color: starred ? C.violet : C.cyan }}>
             {pct(event.memory_strength)}
           </span>
         </div>
@@ -75,9 +75,9 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
         <div className="mt-auto space-y-2 pt-1">
           <button
             onClick={() => onToggleStar(event.event_id)}
-            className={`btn w-full justify-center py-2 ${starred ? '!bg-violetx/30 text-violet-100' : ''}`}
+            className={`btn w-full py-2 ${starred ? 'btn-tint-purple' : 'btn-primary'}`}
           >
-            <Star size={14} strokeWidth={1.8} className={starred ? 'fill-violetx text-violetx' : ''} />
+            <Star size={14} strokeWidth={1.8} className={starred ? 'fill-current' : ''} />
             {starred ? '已星标巩固，点击取消' : '星标巩固（突触强化）'}
           </button>
           <ExportPanel event={event} onDone={onNotify} />

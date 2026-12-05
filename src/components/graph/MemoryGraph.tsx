@@ -23,7 +23,7 @@ type Drag = { kind: 'node'; id: number; moved: boolean } | { kind: 'pan'; sx: nu
 
 const K_MIN = 0.5
 const K_MAX = 2.6
-const EDGE_COLOR = { keyword: C.cyan, causal: '#FB7185' } as const
+const edgeColor = (kind: 'keyword' | 'causal') => (kind === 'causal' ? C.coral : C.cyan)
 
 export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const [ref, { w, h }] = useSize<HTMLDivElement>()
@@ -116,7 +116,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
               const b = pos.get(e.target)
               if (!a || !b) return null
               const hot = touching(e)
-              const color = EDGE_COLOR[e.kind]
+              const color = edgeColor(e.kind)
               const mx = (a.x + b.x) / 2
               const my = (a.y + b.y) / 2
               return (
@@ -124,8 +124,8 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                   <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 1.6 : 1} strokeOpacity={hot ? 0.9 : 0.32} strokeDasharray={e.kind === 'causal' ? '6 5' : undefined} className={e.kind === 'causal' ? 'flow-dash' : ''} />
                   {hot && (
                     <g transform={`translate(${mx} ${my})`}>
-                      <rect x={-e.label.length * 3.7 - 8} y="-10" width={e.label.length * 7.4 + 16} height="20" rx="10" fill="#1A2236" fillOpacity="0.9" stroke="#fff" strokeOpacity="0.18" strokeWidth="0.5" />
-                      <text textAnchor="middle" y="4" fontSize="10.5" fill="#E6E9F0">{e.label}</text>
+                      <rect x={-e.label.length * 3.7 - 8} y="-10" width={e.label.length * 7.4 + 16} height="20" rx="10" style={{ fill: 'var(--pop)' }} fillOpacity="0.94" stroke={C.edge} strokeOpacity="0.16" strokeWidth="0.5" />
+                      <text textAnchor="middle" y="4" fontSize="10.5" className="fill-label">{e.label}</text>
                     </g>
                   )}
                 </g>
@@ -145,15 +145,15 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                   <circle r={r + 6} fill={color} fillOpacity={0.05 + strength * 0.1}>
                     <animate attributeName="r" values={`${r + 4};${r + 9};${r + 4}`} dur={dur} repeatCount="indefinite" />
                   </circle>
-                  {active && <circle r={r + 6} fill="none" stroke="#fff" strokeOpacity="0.7" strokeWidth="1" strokeDasharray="3 4" className="flow-dash" />}
-                  <circle r={r} fill={color} fillOpacity={0.2 + strength * 0.55} stroke="#fff" strokeOpacity={0.25 + strength * 0.4} strokeWidth="0.8" />
-                  <text textAnchor="middle" y="3.5" fontSize="10" fontWeight="600" fill="#fff" fillOpacity={0.6 + strength * 0.4} pointerEvents="none">
+                  {active && <circle r={r + 6} fill="none" stroke={C.edge} strokeOpacity="0.6" strokeWidth="1" strokeDasharray="3 4" className="flow-dash" />}
+                  <circle r={r} fill={color} fillOpacity={0.2 + strength * 0.55} stroke={color} strokeOpacity={0.5 + strength * 0.5} strokeWidth="0.8" />
+                  <text textAnchor="middle" y="3.5" fontSize="10" fontWeight="600" className="fill-label" fillOpacity={0.6 + strength * 0.4} pointerEvents="none">
                     {n.id}
                   </text>
-                  <text textAnchor="middle" y={r + 15} fontSize="10.5" fill="#CBD2E0" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
+                  <text textAnchor="middle" y={r + 15} fontSize="10.5" className="fill-label" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
                     {n.label}
                   </text>
-                  <text textAnchor="middle" y={r + 27} fontSize="9" fill="#7C869A" pointerEvents="none" className="font-mono">
+                  <text textAnchor="middle" y={r + 27} fontSize="9.5" pointerEvents="none" className="fill-label2 tabular-nums">
                     {ev.time.slice(0, 5)}
                   </text>
                   {ev.is_starred && (
@@ -170,29 +170,29 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
 
       <div className="pointer-events-none absolute left-4 top-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         {(Object.entries(APP_COLOR) as Array<[string, string]>).map(([app, c]) => (
-          <span key={app} className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
+          <span key={app} className="flex items-center gap-1.5 text-[11px] text-label2">
             <i className="h-2 w-2 rounded-full" style={{ background: c }} />
             {app}
           </span>
         ))}
-        <span className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
+        <span className="flex items-center gap-1.5 text-[11px] text-label2">
           <i className="h-2 w-2 rounded-full" style={{ background: C.violet }} />
           星标巩固
         </span>
       </div>
-      <div className="pointer-events-none absolute right-4 top-3 text-right text-[10.5px] leading-relaxed text-slate-500">
+      <div className="pointer-events-none absolute right-4 top-3 text-right text-[11px] leading-relaxed text-label2">
         <div><i className="mr-1.5 inline-block w-4 border-t border-cyanx align-middle" />共享关键词</div>
-        <div><i className="mr-1.5 inline-block w-4 border-t border-dashed border-rose-400 align-middle" />因果排查链</div>
+        <div><i className="mr-1.5 inline-block w-4 border-t border-dashed border-coral align-middle" />因果排查链</div>
       </div>
-      <div className="absolute right-4 top-16 flex flex-col gap-1.5">
+      <div className="glass-strong absolute right-4 top-16 flex flex-col overflow-hidden rounded-[10px]">
         {[['＋', () => zoomBy(1.2), '放大'], ['－', () => zoomBy(1 / 1.2), '缩小'], ['⟲', reset, '复位']].map(([t, fn, tip]) => (
-          <button key={String(tip)} title={String(tip)} onClick={fn as () => void} className="glass flex h-7 w-7 items-center justify-center rounded-full text-[13px] text-slate-200 hover:bg-white/15">
+          <button key={String(tip)} title={String(tip)} onClick={fn as () => void} className="flex h-8 w-8 items-center justify-center text-[14px] text-label transition-colors hover:bg-fill [&:not(:first-child)]:border-t [&:not(:first-child)]:border-sep">
             {String(t)}
           </button>
         ))}
       </div>
       {!selected && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-slate-500">
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-label2">
           拖动节点 · 滚轮缩放 · 点击节点查看记忆卡 · 节点大小与亮度 = 记忆强度
         </div>
       )}

@@ -14,21 +14,21 @@ const ROWS: Array<{ key: keyof SalienceBreakdown; label: string; hint: string }>
 
 export function SalienceBars({ breakdown, total, color }: Props) {
   return (
-    <div>
-      <div className="mb-2 flex items-center justify-between">
+    <div className="rounded-[12px] bg-fill p-3">
+      <div className="mb-2.5 flex items-center justify-between">
         <span className="label-dim">显著度拆解</span>
-        <span className="font-mono text-[12px]" style={{ color }}>
+        <span className="text-[12px] tabular-nums" style={{ color }}>
           综合 {Math.round(total * 100)}%
         </span>
       </div>
       <div className="space-y-2.5">
         {ROWS.map((r) => (
           <div key={r.key} title={r.hint}>
-            <div className="mb-1 flex justify-between text-[11px]">
-              <span className="text-slate-300">{r.label}</span>
-              <span className="font-mono text-slate-400">{Math.round(breakdown[r.key] * 100)}%</span>
+            <div className="mb-1 flex justify-between text-[12px]">
+              <span className="text-label">{r.label}</span>
+              <span className="tabular-nums text-label2">{Math.round(breakdown[r.key] * 100)}%</span>
             </div>
-            <div className="h-[5px] overflow-hidden rounded-full bg-black/25">
+            <div className="h-[4px] overflow-hidden rounded-full bg-track">
               <div
                 className="h-full rounded-full transition-all duration-700"
                 style={{ width: `${Math.round(breakdown[r.key] * 100)}%`, background: color }}

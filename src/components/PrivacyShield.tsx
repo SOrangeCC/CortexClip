@@ -34,53 +34,53 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
       <button onClick={() => setOpen((o) => !o)} className="btn">
         <ShieldCheck size={14} strokeWidth={1.8} />
         隐私盾
-        <span className="rounded-full bg-white/15 px-1.5 font-mono text-[10px]">{active}</span>
+        <span className="rounded-full bg-fillstrong px-1.5 text-[11px] tabular-nums">{active}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-2xl p-3">
+        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] p-3.5">
           <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
           <div className="space-y-0.5">
             {BLACKLIST_APPS.map((a) => {
               const Icon = ICON[a]
               return (
-                <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-white/[0.07]">
-                  <span className="flex items-center gap-2 text-[12.5px] text-slate-100">
-                    <Icon size={14} strokeWidth={1.8} className="text-slate-400" />
+                <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-fill">
+                  <span className="flex items-center gap-2 text-[12.5px] text-label">
+                    <Icon size={14} strokeWidth={1.8} className="text-label2" />
                     {a}
                   </span>
-                  <span className={`relative h-[22px] w-[38px] rounded-full transition-colors ${blacklist[a] ? 'bg-emeraldx' : 'bg-white/20'}`}>
-                    <i className={`absolute top-[2px] h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.4)] transition-all ${blacklist[a] ? 'left-[18px]' : 'left-[2px]'}`} />
+                  <span className={`relative h-[24px] w-[40px] rounded-full transition-colors ${blacklist[a] ? 'bg-emeraldx' : 'bg-track'}`}>
+                    <i className={`absolute top-[2px] h-[20px] w-[20px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,.3)] transition-all ${blacklist[a] ? 'left-[18px]' : 'left-[2px]'}`} />
                   </span>
                 </button>
               )
             })}
           </div>
-          <div className="my-2.5 border-t-[0.5px] border-white/15" />
+          <div className="my-2.5 border-t-[0.5px] border-sep" />
           {confirm ? (
             <div className="space-y-2">
-              <p className="text-[11.5px] leading-snug text-rose-300">将物理删除时间轴最近的 2 条记忆，且无法恢复。确认继续？</p>
+              <p className="text-[12px] leading-snug text-coral">将物理删除时间轴最近的 2 条记忆，且无法恢复。确认继续？</p>
               <div className="flex gap-2">
-                <button onClick={() => setConfirm(false)} className="btn flex-1 justify-center">取消</button>
+                <button onClick={() => setConfirm(false)} className="btn flex-1">取消</button>
                 <button
                   onClick={() => {
                     onForget()
                     setConfirm(false)
                     setOpen(false)
                   }}
-                  className="btn flex-1 justify-center !bg-coral/30 text-rose-100 hover:!bg-coral/45"
+                  className="btn btn-danger flex-1"
                 >
                   确认删除
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setConfirm(true)} className="btn w-full justify-center !bg-coral/20 text-rose-200 hover:!bg-coral/30">
+            <button onClick={() => setConfirm(true)} className="btn btn-tint-red w-full">
               <Trash2 size={13} strokeWidth={1.8} />
               一键遗忘最近 5 分钟
             </button>
           )}
-          <p className="mt-2 text-[10px] leading-snug text-slate-500">所有数据仅保存在本机，隐私盾规则实时生效。</p>
+          <p className="mt-2 text-[10px] leading-snug text-label2">所有数据仅保存在本机，隐私盾规则实时生效。</p>
         </div>
       )}
     </div>

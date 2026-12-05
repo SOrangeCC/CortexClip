@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
 import { api, apiConfig, bindApi } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
@@ -26,6 +27,12 @@ export default function App() {
   const [view, setView] = useState<ViewKey>('timeline')
   const [mock, setMock] = useState(apiConfig.MOCK_MODE)
   const [graphSel, setGraphSel] = useState<number | null>(null)
+  const [theme, setTheme] = useState<ThemeMode>(initialTheme)
+
+  const changeTheme = (next: ThemeMode) => {
+    applyTheme(next)
+    setTheme(next)
+  }
 
   useEffect(() => {
     bindApi(push, () => setMock(true))
@@ -65,7 +72,7 @@ export default function App() {
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
 
   return (
-    <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-200">
+    <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-label">
       <TopBar
         view={view}
         onView={setView}
@@ -78,6 +85,8 @@ export default function App() {
         onForget={ev.forgetRecent}
         mock={mock}
         onMode={changeMode}
+        theme={theme}
+        onTheme={changeTheme}
       />
 
       <div className="relative z-10 flex min-h-0 flex-1">
@@ -86,11 +95,11 @@ export default function App() {
 
           {view === 'timeline' ? (
             <>
-              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-2xl p-3.5">
+              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-[20px] p-4">
                 <div className="mb-2 flex items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-[14px] font-semibold text-white">脑电波记忆时间轴</h1>
-                    <p className="mb-1.5 mt-0.5 text-[11px] text-slate-500">
+                    <h1 className="text-[17px] font-semibold tracking-tight text-label">脑电波记忆时间轴</h1>
+                    <p className="mb-2 mt-0.5 text-[12px] text-label2">
                       共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 左右两侧与星图、召回联动
                     </p>
                     <WaveLegend />
@@ -99,7 +108,7 @@ export default function App() {
                 </div>
                 <div className="min-h-0 flex-1">
                   {ev.loading ? (
-                    <div className="flex h-full items-center justify-center text-[12px] text-slate-500">正在读取本地记忆…</div>
+                    <div className="flex h-full items-center justify-center text-[12px] text-label2">正在读取本地记忆…</div>
                   ) : (
                     <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={ev.setSelectedId} />
                   )}
@@ -110,7 +119,7 @@ export default function App() {
               </section>
             </>
           ) : (
-            <section className="glass min-h-0 flex-1 rounded-2xl">
+            <section className="glass min-h-0 flex-1 rounded-[20px]">
               <MemoryGraph events={ev.events} selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
             </section>
           )}

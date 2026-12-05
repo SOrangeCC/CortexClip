@@ -1,19 +1,38 @@
 /** @type {import('tailwindcss').Config} */
+// 颜色全部取自 index.css 中的 Apple 语义色变量，浅色 / 深色由 html.dark 切换
+const sys = (name) => `rgb(var(--${name}) / <alpha-value>)`
+const flat = (name) => `var(--${name})`
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
+  darkMode: 'class',
   theme: {
     extend: {
       colors: {
-        void: '#0A0F1C',
-        deep: '#0D1322',
-        cyanx: '#5AC8FA',
-        coral: '#FF6B81',
-        violetx: '#B4A0F5',
-        emeraldx: '#34C77B',
+        void: '#0B0B14',
+        deep: '#1C1C1E',
+        accent: sys('blue'),
+        cyanx: sys('cyan'),
+        coral: sys('red'),
+        violetx: sys('purple'),
+        emeraldx: sys('green'),
+        // label / secondaryLabel / tertiaryLabel
+        label: sys('label'),
+        label2: 'rgb(var(--label-c) / 0.6)',
+        label3: 'rgb(var(--label-c) / 0.3)',
+        // systemFill / separator / 控件底色
+        fill: flat('fill'),
+        fillstrong: flat('fill-strong'),
+        sep: flat('sep'),
+        track: flat('track'),
+        thumb: flat('thumb'),
+        bubble: flat('bubble'),
+        scrim: flat('scrim'),
+        pop: flat('pop'),
       },
       fontFamily: {
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"PingFang SC"', '"Segoe UI Variable"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
-        mono: ['"SF Mono"', '"JetBrains Mono"', '"Cascadia Code"', 'Consolas', 'monospace'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Inter Variable"', '"PingFang SC"', '"Microsoft YaHei UI"', '"Microsoft YaHei"', 'system-ui', 'sans-serif'],
+        mono: ['"SF Mono"', 'ui-monospace', '"Cascadia Code"', 'Consolas', 'monospace'],
       },
       keyframes: {
         breathe: {

@@ -11,12 +11,12 @@ export function DemoBar({ onTrigger, onJumpOom, onOpenGraph }: Props) {
   return (
     <div className="flex items-center gap-2 px-1">
       <span className="label-dim">路演演示</span>
-      <button onClick={onJumpOom} className="chip hover:bg-white/15">定位 10:24 再次报错</button>
-      <button onClick={onTrigger} className="chip hover:bg-white/15">
+      <button onClick={onJumpOom} className="chip">定位 10:24 再次报错</button>
+      <button onClick={onTrigger} className="chip">
         <Sparkles size={11} strokeWidth={1.8} />
         触发主动联想
       </button>
-      <button onClick={onOpenGraph} className="chip hover:bg-white/15">查看联想星图</button>
+      <button onClick={onOpenGraph} className="chip">查看联想星图</button>
     </div>
   )
 }

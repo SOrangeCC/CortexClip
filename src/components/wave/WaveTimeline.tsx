@@ -26,7 +26,7 @@ const PAD = { l: 46, r: 28, t: 24, b: 38 }
 const GRID = [0, 0.25, 0.5, 0.75, 1]
 
 export function WaveLegend() {
-  const item = 'flex items-center gap-1.5 text-[10.5px] text-slate-400'
+  const item = 'flex items-center gap-1.5 text-[11px] text-label2'
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <span className={item}>
@@ -34,7 +34,7 @@ export function WaveLegend() {
         记忆强度
       </span>
       <span className={item}>
-        <i className="w-5 border-t border-dashed border-slate-400" />
+        <i className="w-5 border-t border-dashed border-label2" />
         显著度
       </span>
       {[['常规认知', C.cyan], ['高显著异常', C.coral], ['星标巩固', C.violet]].map(([t, c]) => (
@@ -79,17 +79,17 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
           </defs>
           {GRID.map((g) => (
             <g key={g}>
-              <line x1={PAD.l} x2={PAD.l + plotW} y1={yAt(g)} y2={yAt(g)} stroke="#fff" strokeOpacity={g === 0 ? 0.18 : 0.06} strokeDasharray={g === 0 ? undefined : '3 5'} />
-              <text x={PAD.l - 10} y={yAt(g) + 3.5} textAnchor="end" className="fill-slate-500 font-mono text-[10px]">
+              <line x1={PAD.l} x2={PAD.l + plotW} y1={yAt(g)} y2={yAt(g)} stroke={C.edge} strokeOpacity={g === 0 ? 0.2 : 0.08} strokeDasharray={g === 0 ? undefined : '3 5'} />
+              <text x={PAD.l - 10} y={yAt(g) + 3.5} textAnchor="end" className="fill-label2 text-[10px] tabular-nums">
                 {Math.round(g * 100)}
               </text>
             </g>
           ))}
-          <text x={PAD.l - 10} y={PAD.t - 10} textAnchor="end" className="fill-slate-500 text-[10px]">强度</text>
+          <text x={PAD.l - 10} y={PAD.t - 10} textAnchor="end" className="fill-label2 text-[10px]">强度</text>
           {sorted.map((e) => (
             <g key={`tick-${e.event_id}`}>
-              <line x1={xAt(e)} x2={xAt(e)} y1={baseY} y2={baseY + 5} stroke="#fff" strokeOpacity="0.25" />
-              <text x={xAt(e)} y={baseY + 19} textAnchor="middle" className="fill-slate-500 font-mono text-[10px]">
+              <line x1={xAt(e)} x2={xAt(e)} y1={baseY} y2={baseY + 5} stroke={C.edge} strokeOpacity="0.25" />
+              <text x={xAt(e)} y={baseY + 19} textAnchor="middle" className="fill-label2 text-[10px] tabular-nums">
                 {shortTime(e.time)}
               </text>
             </g>
@@ -97,11 +97,11 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
           {sorted.length > 1 && (
             <>
               <path d={areaPath(strengthPts, baseY)} fill="url(#waveFill)" />
-              <path d={smoothPath(salPts)} fill="none" stroke="#B6BDCC" strokeOpacity="0.55" strokeWidth="1.2" strokeDasharray="4 5" />
+              <path d={smoothPath(salPts)} fill="none" stroke={C.slate} strokeOpacity="0.8" strokeWidth="1.2" strokeDasharray="4 5" />
               <path d={smoothPath(strengthPts)} fill="none" stroke={C.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </>
           )}
-          {hoverPt && <line x1={hoverPt.x} x2={hoverPt.x} y1={hoverPt.y} y2={baseY} stroke="#fff" strokeOpacity="0.2" strokeDasharray="2 4" />}
+          {hoverPt && <line x1={hoverPt.x} x2={hoverPt.x} y1={hoverPt.y} y2={baseY} stroke={C.edge} strokeOpacity="0.25" strokeDasharray="2 4" />}
           {sorted.map((e, i) => {
             const p = strengthPts[i]
             const color = eventColor(e)
@@ -113,7 +113,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
               <g key={e.event_id} style={{ cursor: 'pointer' }} onClick={() => onSelect(e.event_id)} onMouseEnter={() => setHoverId(e.event_id)} onMouseLeave={() => setHoverId(null)}>
                 <circle cx={p.x} cy={p.y} r={18} fill="transparent" />
                 {(active || flashing) && <circle cx={p.x} cy={p.y} r={r + 4} fill="none" stroke={color} strokeOpacity="0.7" strokeWidth="1.2" className={flashing ? 'pulse-ring' : ''} />}
-                <circle cx={p.x} cy={p.y} r={r} fill={peak ? color : '#141B2E'} stroke={peak ? 'rgba(255,255,255,.85)' : color} strokeWidth={peak ? 1.5 : 1.8} />
+                <circle cx={p.x} cy={p.y} r={r} style={{ fill: peak ? color : 'var(--pop)' }} stroke={peak ? '#fff' : color} strokeWidth={peak ? 1.5 : 1.8} />
                 {e.is_starred && <Star x={p.x - 5.5} y={p.y - 21} size={11} color={C.violet} />}
               </g>
             )
@@ -122,24 +122,24 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
       )}
       {hover && hoverPt && (
         <div
-          className="glass-strong pointer-events-none absolute z-20 w-60 rounded-lg px-3 py-2"
-          style={{ left: clamp(hoverPt.x - 120, 4, Math.max(4, w - 244)), top: hoverPt.y > 120 ? hoverPt.y - 108 : hoverPt.y + 16 }}
+          className="glass-strong pointer-events-none absolute z-20 w-60 rounded-[14px] px-3 py-2.5"
+          style={{ left: clamp(hoverPt.x - 120, 4, Math.max(4, w - 244)), top: hoverPt.y > 120 ? hoverPt.y - 112 : hoverPt.y + 16 }}
         >
           <div className="flex items-center justify-between text-[11px]">
-            <span className="font-mono text-cyanx">{hover.time}</span>
-            <span className="rounded px-1.5 py-px text-[10px]" style={{ color: eventColor(hover), background: `${eventColor(hover)}22` }}>
+            <span className="tabular-nums text-label2">{hover.time}</span>
+            <span className="rounded-full px-2 py-px text-[10.5px]" style={{ color: eventColor(hover), background: `${eventColor(hover)}26` }}>
               {KIND_LABEL[hover.kind]}
             </span>
           </div>
-          <div className="mt-1 text-[11.5px] font-medium text-slate-100">{hover.app}</div>
-          <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-400">{hover.summary}</div>
-          <div className="mt-1 font-mono text-[10px] text-slate-500">
+          <div className="mt-1 text-[12px] font-semibold text-label">{hover.app}</div>
+          <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-label2">{hover.summary}</div>
+          <div className="mt-1 text-[10.5px] tabular-nums text-label2">
             强度 {pct(hover.memory_strength)} · 显著度 {pct(hover.salience_score)}
           </div>
         </div>
       )}
       {sorted.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-slate-500">时间轴为空，点击右上角「录制」开始采集</div>
+        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-label2">时间轴为空，点击右上角「录制」开始采集</div>
       )}
     </div>
   )

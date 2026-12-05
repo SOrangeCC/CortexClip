@@ -65,16 +65,16 @@ export function SlicePlayer({ event, accent }: Props) {
 
   return (
     <div className="flex min-h-0 flex-col gap-2">
-      <div className="group relative aspect-video w-full overflow-hidden rounded-lg border border-white/10">
+      <div className="group relative aspect-video w-full overflow-hidden rounded-[12px] shadow-[0_0_0_0.5px_rgba(255,255,255,.14)]">
         <FramePreview event={event} className="h-full w-full" />
         {playing && <div className="scan-line pointer-events-none absolute inset-x-0 top-0 z-20 h-8 bg-gradient-to-b from-white/10 to-transparent" />}
         <button onClick={toggle} aria-label={playing ? '暂停' : '播放'} className="absolute inset-0 z-20 flex items-center justify-center">
-          <span className={`flex h-12 w-12 items-center justify-center rounded-full border border-white/30 bg-black/50 backdrop-blur transition-opacity ${playing ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'}`}>
+          <span className={`flex h-12 w-12 items-center justify-center rounded-full bg-black/40 shadow-[inset_0_0_0_0.5px_rgba(255,255,255,.3)] backdrop-blur-xl backdrop-saturate-150 transition-opacity ${playing ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'}`}>
             {playing ? <Pause size={20} className="text-white" /> : <Play size={20} className="ml-0.5 text-white" />}
           </span>
         </button>
         {currentLine && (
-          <div className="pointer-events-none absolute inset-x-6 bottom-3 z-20 rounded bg-black/65 px-3 py-1.5 text-center text-[12px] text-white backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-x-6 bottom-3 z-20 rounded-[8px] bg-black/60 px-3 py-1.5 text-center text-[12.5px] text-white backdrop-blur-md">
             {currentLine}
           </div>
         )}
@@ -84,27 +84,27 @@ export function SlicePlayer({ event, accent }: Props) {
         <button onClick={toggle} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full" style={{ background: `${accent}22`, color: accent }}>
           {playing ? <Pause size={13} /> : <Play size={13} className="ml-0.5" />}
         </button>
-        <span className="w-10 font-mono text-[10.5px] text-slate-400">{mmss(pos)}</span>
+        <span className="w-10 text-[11px] tabular-nums text-label2">{mmss(pos)}</span>
         <div onClick={seek} className="relative h-5 flex-1 cursor-pointer">
-          <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
+          <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-track" />
           <div className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full" style={{ width: `${(pos / dur) * 100}%`, background: accent }} />
           {event.asr.map((l) => (
-            <i key={l.t} className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-white/35" style={{ left: `${(l.t / dur) * 100}%` }} />
+            <i key={l.t} className="absolute top-1/2 h-2 w-px -translate-y-1/2 bg-label3" style={{ left: `${(l.t / dur) * 100}%` }} />
           ))}
-          <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,.45)]" style={{ left: `${(pos / dur) * 100}%` }} />
+          <div className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_1px_4px_rgba(0,0,0,.35)]" style={{ left: `${(pos / dur) * 100}%` }} />
         </div>
-        <span className="w-10 text-right font-mono text-[10.5px] text-slate-400">{mmss(dur)}</span>
-        <Volume2 size={13} className="text-slate-500" />
+        <span className="w-10 text-right text-[11px] tabular-nums text-label2">{mmss(dur)}</span>
+        <Volume2 size={13} className="text-label2" />
       </div>
 
-      <div ref={subsRef} className="scroll-thin min-h-[64px] flex-1 space-y-1 overflow-y-auto rounded-lg bg-black/25 p-2">
+      <div ref={subsRef} className="scroll-thin min-h-[64px] flex-1 space-y-0.5 overflow-y-auto rounded-[12px] bg-fill p-1.5">
         {event.asr.map((l, i) => (
           <button
             key={`${l.t}-${i}`}
             onClick={() => setPos(l.t)}
-            className={`flex w-full gap-2 rounded px-1.5 py-0.5 text-left text-[11.5px] leading-snug transition-colors ${i === activeIdx ? 'bg-white/10 text-white' : 'text-slate-500 hover:text-slate-300'}`}
+            className={`flex w-full gap-2 rounded-[8px] px-2 py-1 text-left text-[12px] leading-snug transition-colors ${i === activeIdx ? 'bg-fillstrong text-label' : 'text-label2 hover:text-label'}`}
           >
-            <span className="shrink-0 font-mono text-[10px]" style={{ color: i === activeIdx ? accent : undefined }}>{mmss(l.t)}</span>
+            <span className="shrink-0 text-[11px] tabular-nums" style={{ color: i === activeIdx ? accent : undefined }}>{mmss(l.t)}</span>
             <span>{l.text}</span>
           </button>
         ))}

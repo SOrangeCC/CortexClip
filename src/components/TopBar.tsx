@@ -1,8 +1,10 @@
 import { Activity, Brain, Circle, Moon, Square } from 'lucide-react'
 import type { BlacklistApp } from '../state/useEvents'
 import { mmss } from '../lib/time'
+import type { ThemeMode } from '../lib/theme'
 import { ModeSwitch } from './ModeSwitch'
 import { PrivacyShield } from './PrivacyShield'
+import { ThemeSwitch } from './ThemeSwitch'
 
 export type ViewKey = 'timeline' | 'graph'
 
@@ -18,6 +20,8 @@ interface Props {
   onForget: () => void
   mock: boolean
   onMode: (mock: boolean) => void
+  theme: ThemeMode
+  onTheme: (mode: ThemeMode) => void
 }
 
 const TABS: Array<{ key: ViewKey; label: string; Icon: typeof Activity }> = [
@@ -27,47 +31,47 @@ const TABS: Array<{ key: ViewKey; label: string; Icon: typeof Activity }> = [
 
 export function TopBar(p: Props) {
   return (
-    <header className="glass-strong relative z-40 flex h-[58px] shrink-0 items-center gap-4 border-b border-white/10 px-4">
+    <header className="bar relative z-40 flex h-[56px] shrink-0 items-center gap-4 border-b-[0.5px] border-sep px-4">
       <div className="flex min-w-0 items-center gap-3">
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] border-[0.5px] border-white/25 bg-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,.35)]">
-          <Brain size={19} className="text-white" strokeWidth={1.8} />
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-accent">
+          <Brain size={18} className="text-white" strokeWidth={2} />
         </div>
         <div className="min-w-0 leading-tight">
-          <div className="text-[15px] font-semibold text-white">CortexClip</div>
-          <div className="truncate text-[10.5px] text-slate-400">端侧跨模态类脑情景记忆终端</div>
+          <div className="text-[14px] font-semibold text-label">CortexClip</div>
+          <div className="truncate text-[11px] text-label2">端侧跨模态类脑情景记忆终端</div>
         </div>
-        <span className="hidden shrink-0 items-center gap-1.5 rounded-full border-[0.5px] border-white/15 bg-white/[0.06] px-2.5 py-1 text-[10.5px] text-slate-300 2xl:flex">
+        <span className="hidden shrink-0 items-center gap-1.5 rounded-full bg-fill px-2.5 py-1 text-[11px] text-label2 2xl:flex">
           <i className="h-1.5 w-1.5 rounded-full bg-emeraldx" />
           100% 本地端侧运行 · 零云端上传
         </span>
       </div>
 
-      <nav className="mx-auto flex shrink-0 items-center rounded-full border-[0.5px] border-white/15 bg-black/20 p-[3px] shadow-[inset_0_1px_2px_rgba(0,0,0,.25)]">
+      <nav className="mx-auto flex shrink-0 items-center rounded-[9px] bg-fill p-[2px]">
         {TABS.map(({ key, label, Icon }) => (
           <button
             key={key}
             onClick={() => p.onView(key)}
-            className={`flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12.5px] font-medium transition-all ${
+            className={`flex items-center gap-1.5 rounded-[7px] px-4 py-1 text-[13px] font-medium transition-all ${
               p.view === key
-                ? 'bg-white/20 text-white shadow-[inset_0_1px_0_rgba(255,255,255,.35),0_2px_8px_rgba(2,6,18,.3)]'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-thumb text-label shadow-[0_1px_3px_rgba(0,0,0,.35),0_0_0_0.5px_rgba(0,0,0,.1)]'
+                : 'text-label2 hover:text-label'
             }`}
           >
-            <Icon size={13} strokeWidth={1.8} />
+            <Icon size={14} strokeWidth={1.8} />
             {label}
           </button>
         ))}
       </nav>
 
       <div className="flex shrink-0 items-center gap-2">
-        <button onClick={p.onRecord} className={`btn ${p.recording ? 'bg-emeraldx/20 text-emerald-200' : ''}`}>
+        <button onClick={p.onRecord} className={`btn ${p.recording ? 'btn-tint-green' : ''}`}>
           {p.recording ? (
             <>
               <span className="relative flex h-2.5 w-2.5">
                 <i className="absolute inset-0 animate-breathe rounded-full bg-emeraldx" />
                 <i className="relative h-2.5 w-2.5 rounded-full bg-emeraldx" />
               </span>
-              录制中 <span className="font-mono">{mmss(p.elapsed)}</span>
+              录制中 <span className="tabular-nums">{mmss(p.elapsed)}</span>
               <Square size={10} className="ml-0.5 fill-current" />
             </>
           ) : (
@@ -78,11 +82,12 @@ export function TopBar(p: Props) {
           )}
         </button>
         <button onClick={p.onConsolidate} className="btn">
-          <Moon size={13} strokeWidth={1.8} />
+          <Moon size={14} strokeWidth={1.8} />
           模拟睡眠巩固
         </button>
         <PrivacyShield blacklist={p.blacklist} onToggle={p.onToggleBlacklist} onForget={p.onForget} />
         <ModeSwitch mock={p.mock} onChange={p.onMode} />
+        <ThemeSwitch theme={p.theme} onChange={p.onTheme} />
       </div>
     </header>
   )
