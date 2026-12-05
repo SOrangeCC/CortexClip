@@ -5,6 +5,18 @@ export const timeToSec = (t: string): number => {
 
 const pad = (n: number): string => String(Math.floor(n)).padStart(2, '0')
 
+export const localClock = (milliseconds: number): string => {
+  const date = new Date(milliseconds)
+  return [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(':')
+}
+
+export const recordingTime = (event: { time: string; recorded_at?: number }): string => {
+  if (event.recorded_at === undefined) return event.time
+  const date = new Date(event.recorded_at)
+  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
+  return day + ' ' + localClock(event.recorded_at)
+}
+
 export const secToTime = (sec: number): string => {
   const s = Math.max(0, Math.round(sec))
   return `${pad(s / 3600)}:${pad((s % 3600) / 60)}:${pad(s % 60)}`

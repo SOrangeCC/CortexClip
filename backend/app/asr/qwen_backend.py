@@ -211,8 +211,13 @@ class Qwen3ASRBackend(ASRBackend):
             }
         return self._index_cache
 
-    def _wav_path(self, range_id: str) -> Path:
+    def range_wav_path(self, range_id: str) -> Path:
         return self._audio_dir / f"{range_id}.wav"
+
+    def cache_parameters(self) -> dict:
+        return {**super().cache_parameters(), "model": self._model_id, "language": self._language,
+                "prompt": self._prompt, "max_new_tokens": self._max_new_tokens,
+                "dtype": self._dtype, "generation": self._gen_kwargs}
 
     def _resolve_range_id(self, audio_ref: AudioRef) -> str:
         """Map an ``AudioRef`` (no id) to the range id of its WAV file."""
@@ -238,8 +243,8 @@ class Qwen3ASRBackend(ASRBackend):
         missing ML stack) is retryable on the next pass -- same resume
         semantics as every other backend.
         """
-        rid = self._resolve_range_id(audio_ref)
-        wav_path = self._wav_path(rid)
+        rid = audio_ref.range_id or self._resolve_range_id(audio_ref)
+        wav_path = self.range_wav_path(rid)
         return self.transcribe_wav(wav_path, audio_ref, range_id=rid)
 
     def transcribe_wav(self, wav_path: Path, audio_ref: AudioRef, *, range_id: str = "") -> dict:

@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -23,3 +23,11 @@ class RecordRequest(BaseModel):
 
 class DeleteRecentRequest(BaseModel):
     since_ms: int = Field(ge=0)
+
+
+class HardwareDecayRequest(BaseModel):
+    delta: Literal[-1, 1]
+
+
+class HardwareSessionRequest(BaseModel):
+    session_id: str | None = None

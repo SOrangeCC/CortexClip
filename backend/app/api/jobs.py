@@ -6,10 +6,10 @@ from pathlib import Path
 from threading import Event, RLock, Thread
 
 from ..asr.capture_asr import run_asr_for_capture
-from ..asr.capture_backends import create_capture_asr_backend
+from ..asr.capture_backends import configured_capture_asr_backend, create_capture_asr_backend
 from ..capture.runner import run_capture
 from ..vlm.indexer import index_session
-from ..vlm.local_vlm import ENDPOINT_ENV_VARS, VLMUnavailable, create_vlm_backend
+from ..vlm.local_vlm import VLMUnavailable, configured_vlm_backend, create_vlm_backend
 from .memory_pack import export_memory_pack, pack_path
 from .store import SessionReader
 
@@ -85,9 +85,7 @@ class Jobs:
     def _index(self, session_id: str) -> tuple[dict | None, list[str], dict]:
         warnings = []
         asr = None
-        asr_name = os.environ.get("CORTEX_ASR_BACKEND")
-        if not asr_name and os.environ.get("CORTEX_ASR_MODEL"):
-            asr_name = "whisper"
+        asr_name = configured_capture_asr_backend()
         if asr_name:
             try:
                 backend = create_capture_asr_backend(asr_name, self.root, session_id, ffmpeg=self.ffmpeg)
@@ -97,10 +95,9 @@ class Jobs:
                 warnings.append(str(exc))
         else:
             warnings.append("ASR not configured. Set CORTEX_ASR_MODEL or CORTEX_ASR_BACKEND.")
-        vlm_name = os.environ.get("CORTEX_VLM_BACKEND")
-        vlm_configured = vlm_name or any(os.environ.get(key) for key in ENDPOINT_ENV_VARS)
+        vlm_name = configured_vlm_backend()
         try:
-            backend = create_vlm_backend(backend=vlm_name, mock=not vlm_configured)
+            backend = create_vlm_backend(backend=vlm_name, mock=vlm_name is None)
             indexed = index_session(self.root, session_id, backend)
         except VLMUnavailable as exc:
             warnings.append(str(exc))
@@ -160,9 +157,12 @@ class Jobs:
         with self.lock:
             return session_id in self.downloads
 
-    def _export_snapshot(self, reader: SessionReader) -> tuple[int | None, str]:
+    def _export_snapshot(self, reader: SessionReader) -> tuple[int | None, int, int]:
         with reader.lock:
-            return reader.stats()["end_ms"], reader.index.purge_revision()
+            # This reader is cached for the service lifetime. data_version observes
+            # commits on other connections; total_changes observes this one's writes.
+            version = reader.db.execute("PRAGMA data_version").fetchone()[0]
+            return reader.stats()["end_ms"], version, reader.db.total_changes
 
     def _export(self, reader: SessionReader):
         try:

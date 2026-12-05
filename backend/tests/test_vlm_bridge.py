@@ -24,9 +24,12 @@ import os
 import shutil
 import sqlite3
 import sys
+import threading
+import time
 import types
 import urllib.error
 import urllib.request
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -47,14 +50,17 @@ from app.vlm.indexer import (
     read_episodic_index,
 )
 from app.vlm.local_vlm import (
+    DEFAULT_ENDPOINT,
     EpisodicSummary,
     MockVLMBackend,
     OFFLINE_ENV_VALUES,
+    OpenAICompatVLMBackend,
     VLMResponseError,
     VLMUnavailable,
     create_vlm_backend,
     enforce_offline_env,
     mock_episodic_summary,
+    normalize_endpoint,
     parse_episodic_summary,
 )
 
@@ -80,6 +86,7 @@ def _restore_vlm_environment():
         "CORTEX_VLM_MODEL", "CORTEX_VLM_BACKEND", "CORTEX_VLM_ENDPOINT",
         "CORTEX_VLM_BASE_URL", "CORTEX_VLM_URL", "CORTEX_VLM_ALLOW_REMOTE",
         "CORTEX_VLM_DEVICE", "CORTEX_VLM_API_KEY", "CORTEX_VLM_SERVER_MODEL",
+        "CORTEX_VLM_CONCURRENCY", "CORTEX_VLM_MAX_RETRIES", "CORTEX_VLM_TIMEOUT",
     ]
     before = {key: os.environ.get(key) for key in keys}
     yield
@@ -432,8 +439,218 @@ def test_openai_backend_reports_an_unreachable_endpoint(monkeypatch, workdir):
 
 def test_openai_backend_refuses_a_non_loopback_endpoint(monkeypatch):
     monkeypatch.delenv("CORTEX_VLM_ALLOW_REMOTE", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_API_KEY", raising=False)
     with pytest.raises(VLMUnavailable):
         create_vlm_backend(backend="openai", endpoint="http://example.com/v1")
+
+
+@pytest.mark.parametrize(
+    ("raw_url", "expected"),
+    [
+        (
+            "https://generativelanguage.googleapis.com/v1beta/openai",
+            "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        ),
+        (
+            "https://api.openai.com/v1/",
+            "https://api.openai.com/v1/chat/completions",
+        ),
+        (
+            "https://openrouter.ai/api/v1",
+            "https://openrouter.ai/api/v1/chat/completions",
+        ),
+        (
+            "https://example.com/v2alpha",
+            "https://example.com/v2alpha/chat/completions",
+        ),
+    ],
+)
+def test_normalize_endpoint_supports_cloud_relay_paths(raw_url, expected):
+    assert normalize_endpoint(raw_url, allow_remote=True) == expected
+
+
+def test_cloud_openai_compat_config_auto_selects_and_sends_bearer(monkeypatch, workdir):
+    captured = {}
+
+    def fake_urlopen(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["headers"] = {k.lower(): v for k, v in request.header_items()}
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        content = json.dumps({
+            "summary": "Cloud relay inspected the code editor.",
+            "keywords": ["cloud", "editor", "python"],
+            "salience_hint": 0.65,
+        })
+        return _FakeResponse(json.dumps({
+            "choices": [{"message": {"content": content}}],
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.delenv("CORTEX_VLM_ALLOW_REMOTE", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_BACKEND", raising=False)
+    monkeypatch.setenv("CORTEX_VLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai")
+    monkeypatch.setenv("CORTEX_VLM_API_KEY", "  test-fake-key-123  ")
+    monkeypatch.setenv("CORTEX_VLM_MODEL", "gemini-2.5-flash")
+
+    backend = create_vlm_backend()
+    assert isinstance(backend, OpenAICompatVLMBackend)
+    assert backend.endpoint == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert backend.model == "gemini-2.5-flash"
+
+    frame = _write_jpeg(workdir / "frame.jpg")
+    summary = backend.describe_episodic_moment(frame, "main.py", "testing cloud relay", 0.5)
+
+    assert summary.summary == "Cloud relay inspected the code editor."
+    assert captured["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert captured["headers"]["authorization"] == "Bearer test-fake-key-123"
+    assert captured["headers"]["user-agent"] == "CortexClip/1.0"
+    assert captured["payload"]["model"] == "gemini-2.5-flash"
+
+
+def test_openai_backend_graceful_local_fallback_without_api_key(monkeypatch, workdir):
+    captured = {}
+
+    def fake_urlopen(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["headers"] = {k.lower(): v for k, v in request.header_items()}
+        content = json.dumps({
+            "summary": "Local llama-server processed the frame.",
+            "keywords": ["local", "llama", "frame"],
+            "salience_hint": 0.4,
+        })
+        return _FakeResponse(json.dumps({
+            "choices": [{"message": {"content": content}}],
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.delenv("CORTEX_VLM_API_KEY", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_BASE_URL", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_ENDPOINT", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_URL", raising=False)
+    monkeypatch.delenv("CORTEX_VLM_ALLOW_REMOTE", raising=False)
+
+    backend = create_vlm_backend()
+    assert isinstance(backend, OpenAICompatVLMBackend)
+    assert backend.endpoint == DEFAULT_ENDPOINT
+    assert backend.api_key is None
+
+    frame = _write_jpeg(workdir / "frame.jpg")
+    backend.describe_episodic_moment(frame, "Desktop", "")
+    assert captured["url"] == "http://127.0.0.1:8080/v1/chat/completions"
+    assert "authorization" not in captured["headers"]
+
+    # Remote URL without API key and without ALLOW_REMOTE is still rejected.
+    monkeypatch.setenv("CORTEX_VLM_BASE_URL", "https://api.openai.com/v1")
+    with pytest.raises(VLMUnavailable):
+        create_vlm_backend()
+
+
+def test_openai_backend_retries_429_and_503_with_exponential_backoff(monkeypatch, workdir):
+    sleeps = []
+    attempts = {"count": 0}
+
+    def fake_urlopen(request, timeout=None):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise urllib.error.HTTPError(
+                request.full_url, 429, "Too Many Requests", {}, BytesIO(b"rate limited"),
+            )
+        if attempts["count"] == 2:
+            raise urllib.error.HTTPError(
+                request.full_url, 503, "Service Unavailable", {}, BytesIO(b"busy"),
+            )
+        content = json.dumps({
+            "summary": "Succeeded after retries.",
+            "keywords": ["retry", "backoff", "success"],
+            "salience_hint": 0.5,
+        })
+        return _FakeResponse(json.dumps({
+            "choices": [{"message": {"content": content}}],
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    frame = _write_jpeg(workdir / "frame.jpg")
+    backend = OpenAICompatVLMBackend(
+        endpoint="http://127.0.0.1:8080/v1",
+        max_retries=3,
+        retry_backoff=0.5,
+        sleep=sleeps.append,
+    )
+
+    summary = backend.describe_episodic_moment(frame, "Editor", "")
+    assert summary.summary == "Succeeded after retries."
+    assert attempts["count"] == 3
+    assert sleeps == [0.5, 1.0]
+
+
+def test_openai_backend_honors_retry_after_and_caps_backoff(monkeypatch, workdir):
+    sleeps = []
+
+    def fake_urlopen(request, timeout=None):
+        raise urllib.error.HTTPError(
+            request.full_url, 429, "Too Many Requests",
+            {"Retry-After": "4.5"}, BytesIO(b"slow down"),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setenv("CORTEX_VLM_MAX_RETRIES", "2")
+    frame = _write_jpeg(workdir / "frame.jpg")
+    backend = OpenAICompatVLMBackend(
+        endpoint="http://127.0.0.1:8080/v1",
+        retry_backoff=1.0,
+        sleep=sleeps.append,
+    )
+
+    with pytest.raises(VLMUnavailable, match="HTTP 429: slow down"):
+        backend.describe_episodic_moment(frame, "Editor", "")
+    assert sleeps == [4.5, 4.5]
+
+
+def test_openai_backend_does_not_retry_401_or_exhausted_503(monkeypatch, workdir):
+    sleeps = []
+    calls = {"count": 0}
+
+    def fail_401(request, timeout=None):
+        calls["count"] += 1
+        raise urllib.error.HTTPError(
+            request.full_url, 401, "Unauthorized", {}, BytesIO(b"bad key"),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_401)
+    frame = _write_jpeg(workdir / "frame.jpg")
+    backend = OpenAICompatVLMBackend(
+        endpoint="https://api.openai.com/v1",
+        api_key="test-fake-key",
+        max_retries=3,
+        retry_backoff=1.0,
+        sleep=sleeps.append,
+    )
+
+    with pytest.raises(VLMUnavailable, match="HTTP 401: bad key"):
+        backend.describe_episodic_moment(frame, "Editor", "")
+    assert calls["count"] == 1
+    assert sleeps == []
+
+    # Exhausting retries on 503 raises VLMUnavailable after max_retries + 1 attempts.
+    calls["count"] = 0
+
+    def fail_503(request, timeout=None):
+        calls["count"] += 1
+        raise urllib.error.HTTPError(
+            request.full_url, 503, "Service Unavailable", {}, BytesIO(b"still down"),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", fail_503)
+    backend2 = OpenAICompatVLMBackend(
+        endpoint="http://127.0.0.1:8080/v1",
+        max_retries=2,
+        retry_backoff=0.25,
+        sleep=sleeps.append,
+    )
+    with pytest.raises(VLMUnavailable, match="HTTP 503: still down"):
+        backend2.describe_episodic_moment(frame, "Editor", "")
+    assert calls["count"] == 3
+    assert sleeps == [0.25, 0.5]
 
 
 # --- index-session / SQLite writeback ----------------------------------------
@@ -568,9 +785,117 @@ def test_index_session_parser_accepts_positional_and_flag():
     positional = parser.parse_args(["index-session", "s1", "--mock-vlm"])
     assert positional.session_id == "s1"
     assert positional.mock_vlm is True
-    flagged = parser.parse_args(["index-session", "--session-id", "s2", "--skip-asr"])
+    assert positional.max_workers is None
+    flagged = parser.parse_args([
+        "index-session", "--session-id", "s2", "--skip-asr", "--max-workers", "6",
+    ])
     assert flagged.session_id_option == "s2"
     assert flagged.skip_asr is True
+    assert flagged.max_workers == 6
+
+
+def test_index_session_concurrent_execution_preserves_order_and_overlaps(monkeypatch, workdir):
+    events = [(f"Window {i}", 0.1 * (i + 1), False, None, None) for i in range(6)]
+    db_path = _seed_session(workdir, "s1", events)
+
+    lock = threading.Lock()
+    state = {"active": 0, "peak": 0}
+
+    class _ConcurrentBackend:
+        name = "concurrent-test"
+        model = "test-model"
+
+        def describe_episodic_moment(
+            self, frame_path, window_title, asr_transcript="", frame_diff_score=0.0,
+        ):
+            with lock:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            try:
+                time.sleep(0.05)
+                return EpisodicSummary(
+                    summary=f"Described {window_title}",
+                    keywords=["alpha", "beta", "gamma"],
+                    salience_hint=0.5,
+                )
+            finally:
+                with lock:
+                    state["active"] -= 1
+
+    result = index_session(
+        workdir, "s1", _ConcurrentBackend(), skip_asr=True, max_workers=4,
+    )
+    assert result.ok
+    assert result.indexed == 6
+    assert state["peak"] >= 2
+
+    rows = _index_rows(db_path)
+    assert [row["window_title"] for row in rows] == [f"Window {i}" for i in range(6)]
+    assert [row["summary"] for row in rows] == [f"Described Window {i}" for i in range(6)]
+
+    # Also verify CORTEX_VLM_CONCURRENCY env var drives concurrency.
+    monkeypatch.setenv("CORTEX_VLM_CONCURRENCY", "3")
+    state["active"] = 0
+    state["peak"] = 0
+    result_env = index_session(
+        workdir, "s1", _ConcurrentBackend(), skip_asr=True, force=True,
+    )
+    assert result_env.indexed == 6
+    assert state["peak"] >= 2
+
+
+def test_index_session_concurrent_isolates_item_errors_and_propagates_unavailable(workdir):
+    db_path = _seed_session(workdir, "s1", [
+        ("Ok zero", 0.2, False, None, None),
+        ("Bad one", 0.2, False, None, None),
+        ("Ok two", 0.2, False, None, None),
+        ("Bad three", 0.2, False, None, None),
+    ])
+
+    class _PartialFailBackend:
+        name = "partial"
+        model = "test-model"
+
+        def describe_episodic_moment(
+            self, frame_path, window_title, asr_transcript="", frame_diff_score=0.0,
+        ):
+            if window_title == "Bad one":
+                raise VLMResponseError("malformed JSON")
+            if window_title == "Bad three":
+                raise RuntimeError("decode boom")
+            return EpisodicSummary(
+                summary=f"Described {window_title}",
+                keywords=["one", "two", "three"],
+                salience_hint=0.4,
+            )
+
+    result = index_session(
+        workdir, "s1", _PartialFailBackend(), skip_asr=True, max_workers=4,
+    )
+    assert not result.ok
+    assert result.indexed == 2
+    assert result.failed == 2
+    assert result.remaining == 2
+    assert result.errors == [
+        "event 2: malformed JSON",
+        "event 4: RuntimeError: decode boom",
+    ]
+    rows = _index_rows(db_path)
+    assert [row["window_title"] for row in rows] == ["Ok zero", "Ok two"]
+
+    class _UnavailableBackend:
+        name = "down"
+        model = "test-model"
+
+        def describe_episodic_moment(
+            self, frame_path, window_title, asr_transcript="", frame_diff_score=0.0,
+        ):
+            raise VLMUnavailable("endpoint down")
+
+    with pytest.raises(VLMUnavailable, match="endpoint down"):
+        index_session(
+            workdir, "s1", _UnavailableBackend(), skip_asr=True, force=True, max_workers=4,
+        )
 
 
 def test_capture_then_index_session_loop(workdir, capsys):

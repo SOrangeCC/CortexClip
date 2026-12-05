@@ -1,5 +1,5 @@
 import type { ConsolidateResult, MemoryEvent, StoryItem, TodoItem } from '../types'
-import { shortTime } from './time'
+import { recordingTime } from './time'
 
 const STORY_COPY: Record<number, { title: string; detail: string }> = {
   2: { title: '训练启动即遭遇 CUDA OOM', detail: 'batch_size=32 的首个 step 就耗尽 12GB 显存，红色 Traceback 成为整个排查链的起点。' },
@@ -34,7 +34,7 @@ export function buildConsolidation(events: MemoryEvent[], liveCount = 0): Consol
     const copy = STORY_COPY[e.event_id]
     return {
       event_id: e.event_id,
-      time: shortTime(e.time),
+      time: recordingTime(e),
       title: copy?.title ?? e.window_title,
       detail: copy?.detail ?? e.summary,
     }

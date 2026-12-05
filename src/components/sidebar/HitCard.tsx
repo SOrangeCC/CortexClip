@@ -1,6 +1,7 @@
 import { Crosshair } from 'lucide-react'
 import type { MemoryEvent, RecallHit } from '../../types'
 import { APP_COLOR, KIND_LABEL } from '../../lib/theme'
+import { recordingTime } from '../../lib/time'
 
 interface Props {
   hit: RecallHit
@@ -18,8 +19,8 @@ export function HitCard({ hit, event, onLocate }: Props) {
       onClick={() => onLocate(hit.event_id)}
       className="group w-full rounded-[12px] bg-fill p-3 text-left transition-colors hover:bg-fillstrong"
     >
-      <div className="flex items-center gap-2 text-[12px]">
-        <span className="tabular-nums text-label2">{event.time.slice(0, 5)}</span>
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
+        <span className="tabular-nums text-label2">{recordingTime(event)}</span>
         <span style={{ color }}>{event.app}</span>
         <span className="text-label2">{KIND_LABEL[event.kind]}</span>
         <span className="ml-auto rounded-full bg-accent/25 px-2 py-px text-[11px] font-medium tabular-nums text-accent">匹配 {score}%</span>

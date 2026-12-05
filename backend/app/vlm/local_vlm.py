@@ -46,6 +46,7 @@ import math
 import mimetypes
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -87,6 +88,10 @@ MIN_KEYWORDS = 3
 MAX_KEYWORDS = 5
 DEFAULT_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_NEW_TOKENS = 256
+MAX_RETRIES_ENV_VAR = "CORTEX_VLM_MAX_RETRIES"
+DEFAULT_MAX_RETRIES = 3
+DEFAULT_RETRY_BACKOFF_SECONDS = 1.0
+MAX_RETRY_BACKOFF_SECONDS = 30.0
 
 
 # --- errors ------------------------------------------------------------------
@@ -632,16 +637,16 @@ def _is_loopback_host(host: str) -> bool:
     )
 
 
-def normalize_endpoint(endpoint: Optional[str]) -> str:
+def normalize_endpoint(endpoint: Optional[str], *, allow_remote: bool = False) -> str:
     """Turn a base URL or a full chat URL into the chat-completions URL.
 
-    Only loopback endpoints are accepted unless ``CORTEX_VLM_ALLOW_REMOTE=1`` is
-    set: the project is local-only by design, and accidentally pointing it at a
-    cloud host would be both slow and a privacy leak.
+    Only loopback endpoints are accepted unless ``allow_remote=True`` or
+    ``CORTEX_VLM_ALLOW_REMOTE=1`` is set: the project is local-only by design,
+    and accidentally pointing it at a cloud host would be both slow and a
+    privacy leak.
     """
-    text = str(endpoint or DEFAULT_ENDPOINT).strip().rstrip("/")
-    if not text:
-        text = DEFAULT_ENDPOINT
+    raw = "" if endpoint is None else str(endpoint).strip().rstrip("/")
+    text = raw or DEFAULT_ENDPOINT
     if "://" not in text:
         text = "http://" + text
     parsed = urllib.parse.urlparse(text)
@@ -650,7 +655,11 @@ def normalize_endpoint(endpoint: Optional[str]) -> str:
             f"unsupported VLM endpoint scheme {parsed.scheme!r}: {text}"
         )
     host = parsed.hostname or ""
-    if not _is_loopback_host(host) and os.environ.get(ALLOW_REMOTE_ENV_VAR) != "1":
+    if (
+        not allow_remote
+        and not _is_loopback_host(host)
+        and os.environ.get(ALLOW_REMOTE_ENV_VAR) != "1"
+    ):
         raise VLMUnavailable(
             f"refusing non-loopback VLM endpoint {text!r}; this project is "
             "local-only. Set CORTEX_VLM_ALLOW_REMOTE=1 only if you really mean "
@@ -658,7 +667,10 @@ def normalize_endpoint(endpoint: Optional[str]) -> str:
         )
     if text.endswith("/chat/completions"):
         return text
-    if text.endswith("/v1"):
+    path = parsed.path.rstrip("/")
+    if path.lower().endswith("/openai") or re.search(
+        r"/v\d+(?:beta|alpha)?$", path, re.IGNORECASE
+    ):
         return text + "/chat/completions"
     return text + "/v1/chat/completions"
 
@@ -713,27 +725,59 @@ class OpenAICompatVLMBackend:
         api_key: Optional[str] = None,
         timeout: Optional[float] = None,
         max_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+        max_retries: Optional[int] = None,
+        retry_backoff: float = DEFAULT_RETRY_BACKOFF_SECONDS,
+        sleep=time.sleep,
         prompt_builder=build_prompt,
     ) -> None:
-        configured = endpoint
-        if configured is None:
+        raw_key = api_key if api_key is not None else os.environ.get(API_KEY_ENV_VAR)
+        stripped_key = str(raw_key).strip() if raw_key is not None else ""
+        self.api_key: Optional[str] = stripped_key or None
+
+        configured = str(endpoint).strip() if endpoint is not None else ""
+        if not configured:
             for name in ENDPOINT_ENV_VARS:
-                configured = os.environ.get(name)
-                if configured:
+                candidate = (os.environ.get(name) or "").strip()
+                if candidate:
+                    configured = candidate
                     break
-        self.endpoint = normalize_endpoint(configured)
-        self.model = (
-            str(model or os.environ.get(SERVER_MODEL_ENV_VAR) or "local-vlm").strip()
-            or "local-vlm"
+        self.endpoint = normalize_endpoint(
+            configured or None,
+            allow_remote=bool(self.api_key),
         )
-        self.api_key = api_key if api_key is not None else os.environ.get(API_KEY_ENV_VAR)
+
+        resolved_model = ""
+        for candidate in (
+            model,
+            os.environ.get(SERVER_MODEL_ENV_VAR),
+            os.environ.get(MODEL_ENV_VAR),
+        ):
+            text = str(candidate or "").strip()
+            if text:
+                resolved_model = text
+                break
+        self.model = resolved_model or "local-vlm"
+
         if timeout is None:
-            raw_timeout = os.environ.get(TIMEOUT_ENV_VAR)
+            raw_timeout = (os.environ.get(TIMEOUT_ENV_VAR) or "").strip()
             try:
                 timeout = float(raw_timeout) if raw_timeout else DEFAULT_TIMEOUT_SECONDS
             except ValueError:
                 timeout = DEFAULT_TIMEOUT_SECONDS
-        self.timeout = float(timeout)
+        parsed_timeout = float(timeout)
+        if not math.isfinite(parsed_timeout):
+            parsed_timeout = DEFAULT_TIMEOUT_SECONDS
+        self.timeout = max(1e-3, parsed_timeout)
+
+        if max_retries is None:
+            raw_retries = (os.environ.get(MAX_RETRIES_ENV_VAR) or "").strip()
+            try:
+                max_retries = int(raw_retries) if raw_retries else DEFAULT_MAX_RETRIES
+            except ValueError:
+                max_retries = DEFAULT_MAX_RETRIES
+        self.max_retries = max(0, int(max_retries))
+        self.retry_backoff = max(0.0, float(retry_backoff))
+        self._sleep = sleep
         self.max_tokens = int(max_tokens)
         self._prompt_builder = prompt_builder
 
@@ -795,7 +839,10 @@ class OpenAICompatVLMBackend:
         }
         if urllib.parse.urlparse(self.endpoint).port == 11434:
             payload["reasoning_effort"] = "none"
-        headers = {"Content-Type": "application/json"}
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "CortexClip/1.0",
+        }
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         request = urllib.request.Request(
@@ -804,23 +851,63 @@ class OpenAICompatVLMBackend:
             headers=headers,
             method="POST",
         )
-        try:
-            response = urllib.request.urlopen(request, timeout=self.timeout)
-        except urllib.error.HTTPError as exc:
-            detail = ""
+        response = None
+        for attempt in range(self.max_retries + 1):
             try:
-                detail = exc.read().decode("utf-8", "replace")[:500]
-            except Exception:  # noqa: BLE001 - the status is the useful part
+                response = urllib.request.urlopen(request, timeout=self.timeout)
+                break
+            except urllib.error.HTTPError as exc:
+                is_retryable = exc.code == 429 or 500 <= exc.code < 600
+                if is_retryable and attempt < self.max_retries:
+                    delay = min(
+                        MAX_RETRY_BACKOFF_SECONDS,
+                        self.retry_backoff * (2 ** attempt),
+                    )
+                    retry_after_raw = (
+                        exc.headers.get("Retry-After")
+                        if exc.headers is not None
+                        else None
+                    )
+                    if retry_after_raw is not None:
+                        try:
+                            retry_after = float(str(retry_after_raw).strip())
+                        except (TypeError, ValueError):
+                            retry_after = 0.0
+                        if math.isfinite(retry_after) and retry_after > 0:
+                            delay = min(
+                                MAX_RETRY_BACKOFF_SECONDS,
+                                max(delay, retry_after),
+                            )
+                    close_exc = getattr(exc, "close", None)
+                    if callable(close_exc):
+                        try:
+                            close_exc()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self._sleep(delay)
+                    continue
+
                 detail = ""
-            suffix = f": {detail}" if detail else ""
-            raise VLMUnavailable(
-                f"the local VLM endpoint returned HTTP {exc.code}{suffix}"
-            ) from exc
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise VLMUnavailable(
-                f"cannot reach the local VLM endpoint {self.endpoint}: {exc}. "
-                "Start llama-server (with the Qwen-VL mmproj) or pass --mock-vlm."
-            ) from exc
+                try:
+                    detail = exc.read().decode("utf-8", "replace")[:500]
+                except Exception:  # noqa: BLE001 - the status is the useful part
+                    detail = ""
+                finally:
+                    close_exc = getattr(exc, "close", None)
+                    if callable(close_exc):
+                        try:
+                            close_exc()
+                        except Exception:  # noqa: BLE001
+                            pass
+                suffix = f": {detail}" if detail else ""
+                raise VLMUnavailable(
+                    f"the local VLM endpoint returned HTTP {exc.code}{suffix}"
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise VLMUnavailable(
+                    f"cannot reach the local VLM endpoint {self.endpoint}: {exc}. "
+                    "Start llama-server (with the Qwen-VL mmproj) or pass --mock-vlm."
+                ) from exc
 
         try:
             raw = response.read()
@@ -1076,6 +1163,16 @@ _TRANSFORMERS_ALIASES = frozenset({
 _MOCK_ALIASES = frozenset({"mock", "fake", "offline"})
 
 
+def configured_vlm_backend() -> str | None:
+    """Return the explicit mode or enable auto mode for a model, endpoint or key."""
+    if mode := (os.environ.get(BACKEND_ENV_VAR) or "").strip():
+        return mode
+    config_keys = (MODEL_ENV_VAR, API_KEY_ENV_VAR, *ENDPOINT_ENV_VARS)
+    if any((os.environ.get(key) or "").strip() for key in config_keys):
+        return "auto"
+    return None
+
+
 def create_vlm_backend(
     *,
     mock: bool = False,
@@ -1105,10 +1202,15 @@ def create_vlm_backend(
         return MockVLMBackend(frame_diff_score=frame_diff_score)
 
     if mode in ("", "auto"):
-        if model or os.environ.get(MODEL_ENV_VAR):
-            mode = "transformers"
-        elif endpoint or any(os.environ.get(name) for name in ENDPOINT_ENV_VARS):
+        if (
+            (endpoint and str(endpoint).strip())
+            or (api_key and str(api_key).strip())
+            or any((os.environ.get(name) or "").strip() for name in ENDPOINT_ENV_VARS)
+            or (os.environ.get(API_KEY_ENV_VAR) or "").strip()
+        ):
             mode = "openai"
+        elif (model and str(model).strip()) or (os.environ.get(MODEL_ENV_VAR) or "").strip():
+            mode = "transformers"
         else:
             mode = "openai"
 
@@ -1259,6 +1361,14 @@ __all__ = [
     "MODEL_ENV_VAR",
     "BACKEND_ENV_VAR",
     "ENDPOINT_ENV_VARS",
+    "SERVER_MODEL_ENV_VAR",
+    "API_KEY_ENV_VAR",
+    "TIMEOUT_ENV_VAR",
+    "ALLOW_REMOTE_ENV_VAR",
+    "MAX_RETRIES_ENV_VAR",
+    "DEFAULT_MAX_RETRIES",
+    "DEFAULT_RETRY_BACKOFF_SECONDS",
+    "MAX_RETRY_BACKOFF_SECONDS",
     "OFFLINE_ENV_VALUES",
     "EpisodicSummary",
     "VLMError",

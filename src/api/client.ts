@@ -5,13 +5,16 @@ import type {
   DeleteRecentResult,
   ExportStatus,
   GraphData,
+  HardwareDecayResult,
+  HardwareStatus,
+  HardwareSyncSnapshot,
   MemoryEvent,
   ProactiveHint,
   RecallResult,
   RecordStatus,
   StarResult,
 } from '../types'
-import { timeToSec } from '../lib/time'
+import { localClock, timeToSec } from '../lib/time'
 import { mockBackend } from './mockBackend'
 
 export const apiConfig = { BASE_URL: 'http://127.0.0.1:8000' }
@@ -80,7 +83,6 @@ type TimelineEvent = Omit<Partial<MemoryEvent>, 'frame_path' | 'asr'> & {
 }
 
 const normalize = (raw: TimelineEvent): MemoryEvent => ({
-  time: '00:00:00',
   app: '桌面',
   window_title: '',
   kind: 'idle',
@@ -94,6 +96,7 @@ const normalize = (raw: TimelineEvent): MemoryEvent => ({
   breakdown: { visual: 0.3, speech: 0.3, semantic: 0.3 },
   category: 'doc',
   ...raw,
+  time: raw.recorded_at === undefined ? raw.time ?? '00:00:00' : localClock(raw.recorded_at),
   frame_path: raw.frame_path ?? '',
   asr: (raw.asr ?? []).map(({ t, text }) => ({
     t: typeof t === 'number' && Number.isFinite(t) ? Math.max(0, t)
@@ -111,7 +114,7 @@ export const api = {
   sessions: () => http<CaptureSession[]>('/api/sessions'),
   timeline: fetchTimeline,
   mockTimeline: () => mockBackend.timeline(),
-  mockRecordTick: () => mockBackend.appendLive(),
+  mockRecordTick: (recordedAt?: number) => mockBackend.appendLive(recordedAt),
   mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
   recall: (context: MemoryContext, text: string) => query(
@@ -142,4 +145,39 @@ export const api = {
     sessionHttp<DeleteRecentResult>(sessionId, '/recent?minutes=5', { method: 'DELETE' }),
   startExport: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export'),
   exportStatus: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export/status'),
+  hardwareStatus: (sessionId?: string) =>
+    http<HardwareStatus>(
+      sessionId ? '/api/hardware/status?session_id=' + encodeURIComponent(sessionId) : '/api/hardware/status',
+    ),
+  hardwareSync: async (sessionId?: string): Promise<HardwareSyncSnapshot> => {
+    const path = sessionId
+      ? '/api/hardware/status?session_id=' + encodeURIComponent(sessionId)
+      : '/api/hardware/status'
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 4000)
+    try {
+      const res = await fetch(apiConfig.BASE_URL + path, {
+        cache: 'no-store',
+        signal: ctrl.signal,
+      })
+      if (!res.ok) {
+        const data: { detail?: unknown } = await res.json().catch(() => ({}))
+        throw new ApiError(res.status, typeof data.detail === 'string' ? data.detail : '本地服务返回 HTTP ' + res.status)
+      }
+      const status = (await res.json()) as HardwareStatus
+      const rawSeq = Number(res.headers.get('X-Cortex-Hardware-Seq') ?? '0')
+      const resolvedSession = res.headers.get('X-Cortex-Session')
+      return {
+        status,
+        seq: Number.isFinite(rawSeq) ? rawSeq : 0,
+        action: res.headers.get('X-Cortex-Hardware-Action') ?? '',
+        sessionId: resolvedSession ? decodeURIComponent(resolvedSession) : null,
+      }
+    } finally {
+      window.clearTimeout(timer)
+    }
+  },
+  hardwareSelectSession: (sessionId: string | null) =>
+    http<{ session_id: string | null }>('/api/hardware/session', post({ session_id: sessionId })),
+  hardwareDecay: (delta: 1 | -1) => http<HardwareDecayResult>('/api/hardware/decay', post({ delta })),
 }

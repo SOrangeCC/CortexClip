@@ -35,6 +35,7 @@ export interface AsrLine {
 export interface MemoryEvent {
   event_id: number
   time: string
+  recorded_at?: number
   app: AppKey
   window_title: string
   kind: EventKind
@@ -163,4 +164,27 @@ export interface ToastMsg {
   id: number
   tone: ToastTone
   text: string
+}
+
+export type HardwareMode = 'REC' | 'DEJA_VU' | 'PRIVACY' | 'SLEEP'
+
+export interface HardwareStatus {
+  m: HardwareMode
+  s: number
+  n: number
+  sim: number
+  msg: string
+  p: number
+  decay_step: number
+}
+
+export interface HardwareDecayResult {
+  decay_step: number
+}
+
+export interface HardwareSyncSnapshot {
+  status: HardwareStatus
+  seq: number
+  action: string
+  sessionId: string | null
 }

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
+import { decayStepToForgetPos } from './lib/forgetting'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
-import { apiConfig } from './api/client'
+import { api, apiConfig } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
 import { useEvents } from './state/useEvents'
 import { useHint } from './state/useHint'
@@ -33,6 +34,13 @@ export default function App() {
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
   const hint = useHint(ev.selectedId, context)
+  const lastHardwareDecayRef = useRef<number | null>(null)
+  const lastHardwareSeqRef = useRef<number | null>(null)
+  const sleepRef = useRef(sleep)
+  sleepRef.current = sleep
+  const pushRef = useRef(push)
+  pushRef.current = push
+  const { setForgetPos, refreshFromHardware } = ev
 
   const changeTheme = (next: ThemeMode) => {
     applyTheme(next)
@@ -42,6 +50,70 @@ export default function App() {
   useEffect(() => {
     setGraphSel(null)
   }, [context])
+
+  useEffect(() => {
+    void api.hardwareSelectSession(mock ? null : ev.sessionId).catch(() => {})
+  }, [mock, ev.sessionId])
+
+  useEffect(() => {
+    if (mock) {
+      lastHardwareDecayRef.current = null
+      lastHardwareSeqRef.current = null
+      return
+    }
+    let cancelled = false
+    let inFlight = false
+    const poll = async () => {
+      if (inFlight || cancelled) return
+      inFlight = true
+      try {
+        const snap = await api.hardwareSync(ev.sessionId ?? undefined)
+        if (cancelled) return
+        const prevDecay = lastHardwareDecayRef.current
+        if (prevDecay === null) {
+          lastHardwareDecayRef.current = snap.status.decay_step
+          if (snap.status.decay_step > 0) setForgetPos(decayStepToForgetPos(snap.status.decay_step))
+        } else if (snap.status.decay_step !== prevDecay) {
+          lastHardwareDecayRef.current = snap.status.decay_step
+          setForgetPos(decayStepToForgetPos(snap.status.decay_step))
+        }
+
+        const prevSeq = lastHardwareSeqRef.current
+        if (prevSeq === null) {
+          lastHardwareSeqRef.current = snap.seq
+        } else if (snap.seq > prevSeq) {
+          lastHardwareSeqRef.current = snap.seq
+          const [kind, actionSessionId, actionEventId] = snap.action.split(':')
+          const sameSession = !ev.sessionId || !actionSessionId || ev.sessionId === actionSessionId
+          if (sameSession) {
+            if (kind === 'star') {
+              const focusEventId = Number(actionEventId)
+              void refreshFromHardware({
+                focusEventId: Number.isFinite(focusEventId) ? focusEventId : undefined,
+              })
+              pushRef.current('success', 'ESP32 终端已星标最新记忆')
+            } else if (kind === 'privacy') {
+              void refreshFromHardware({ bumpRevision: true })
+              pushRef.current('warn', 'ESP32 终端已遗忘最近 5 分钟记忆')
+            } else if (kind === 'sleep') {
+              if (!sleepRef.current.open && !sleepRef.current.busy) void sleepRef.current.run()
+              pushRef.current('info', 'ESP32 终端已触发睡眠巩固')
+            }
+          }
+        }
+      } catch {
+        // Ignore transient offline errors when local backend is stopped.
+      } finally {
+        inFlight = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 800)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [mock, ev.sessionId, setForgetPos, refreshFromHardware])
 
   useEffect(() => {
     // A srcdoc frame can report URL origin "null" even on a localhost page.

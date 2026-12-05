@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import RLock
 from typing import Annotated
 from urllib.parse import quote, urlsplit
 
@@ -20,12 +22,30 @@ from . import search
 from .jobs import Jobs
 from .memory_pack import pack_path
 from .privacy import delete_recent
-from .schemas import DeleteRecentRequest, RecallRequest, RecordRequest, StarRequest
+from .schemas import (
+    DeleteRecentRequest,
+    HardwareDecayRequest,
+    HardwareSessionRequest,
+    RecallRequest,
+    RecordRequest,
+    StarRequest,
+)
 from .store import Sessions, media_file, session_name
 
 ACTIVE_RECORDING = {"recording", "stopping", "indexing"}
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1)(?::\d+)?"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+DECAY_STEP_MIN = 0
+DECAY_STEP_MAX = 10
+HARDWARE_OVERRIDE_SECONDS = 4.0
+
+
+def _ascii_short(text: str, fallback: str = "CORTEX READY", max_len: int = 20) -> str:
+    filtered = "".join(c for c in text if 0x20 <= ord(c) <= 0x7E)
+    collapsed = " ".join(filtered.split())
+    if not collapsed:
+        return fallback[:max_len]
+    return collapsed[:max_len].rstrip()
 
 
 class _MemoryPackResponse(FileResponse):
@@ -46,6 +66,70 @@ class _MemoryPackResponse(FileResponse):
 def create_app(root: Path | None = None) -> FastAPI:
     sessions = Sessions(root or Path(os.environ.get("CORTEX_ROOT", Path(__file__).resolve().parents[2])))
     jobs = Jobs(sessions.root)
+    hardware_lock = RLock()
+    decay_step: int = 0
+    override_mode: str | None = None
+    override_until: float = 0.0
+    override_msg: str = ""
+    hardware_seq: int = 0
+    hardware_action: str = ""
+    ui_session_id: str | None = None
+
+    def set_hardware_mode(mode: str, msg: str, duration: float = HARDWARE_OVERRIDE_SECONDS) -> None:
+        nonlocal override_mode, override_until, override_msg
+        with hardware_lock:
+            override_mode = mode
+            override_msg = msg
+            override_until = time.monotonic() + duration
+
+    def is_browser_request(request: Request) -> bool:
+        return bool(re.fullmatch(LOCAL_ORIGIN, request.headers.get("origin", "")))
+
+    def record_hardware_action(request: Request, action: str) -> None:
+        nonlocal hardware_seq, hardware_action
+        if is_browser_request(request):
+            return
+        with hardware_lock:
+            hardware_seq += 1
+            hardware_action = action
+
+    def resolve_active_hardware_reader(requested_session_id: str | None = None):
+        if requested_session_id is not None:
+            try:
+                sanitized = session_name(requested_session_id)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            try:
+                reader = sessions.resolve(sanitized, fallback=(sanitized == "demo-session-001"))
+                return reader, reader.session_id
+            except FileNotFoundError:
+                return None, sanitized
+
+        capture_id = jobs.capture_id
+        if capture_id:
+            try:
+                reader = sessions.open(capture_id)
+                return reader, reader.session_id
+            except FileNotFoundError:
+                return None, capture_id
+
+        with hardware_lock:
+            selected = ui_session_id
+        if selected:
+            try:
+                reader = sessions.open(selected)
+                return reader, reader.session_id
+            except FileNotFoundError:
+                pass
+
+        available = sessions.available()
+        if available:
+            try:
+                reader = sessions.open(available[0]["session_id"])
+                return reader, reader.session_id
+            except FileNotFoundError:
+                pass
+        return None, None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -80,7 +164,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         allow_origin_regex=LOCAL_ORIGIN,
         allow_methods=["GET", "HEAD", "POST", "DELETE"],
         allow_headers=["Content-Type"],
-        expose_headers=["X-Cortex-Session"],
+        expose_headers=["X-Cortex-Session", "X-Cortex-Hardware-Seq", "X-Cortex-Hardware-Action"],
     )
     prefix = "/api/sessions/{session_id}"
 
@@ -131,10 +215,19 @@ def create_app(root: Path | None = None) -> FastAPI:
         return search.recall(body.query, session(session_id, response).timeline())
 
     @app.post(prefix + "/events/{event_id}/star")
-    def star(session_id: str, event_id: int, body: StarRequest, response: Response):
+    def star(session_id: str, event_id: str, body: StarRequest, request: Request, response: Response):
         try:
             reader = session(session_id, response, fallback=False, allow_demo_alias=True)
-            return reader.star(event_id, body.starred)
+            if event_id == "latest":
+                target_id = reader.latest_event_id()
+            else:
+                try:
+                    target_id = int(event_id)
+                except ValueError as exc:
+                    raise HTTPException(422, "Invalid event_id") from exc
+            result = reader.star(target_id, body.starred)
+            record_hardware_action(request, f"star:{reader.session_id}:{target_id}")
+            return result
         except KeyError as exc:
             raise HTTPException(404, "Memory event not found") from exc
 
@@ -151,6 +244,8 @@ def create_app(root: Path | None = None) -> FastAPI:
             stats = result["compression_stats"]
             # The existing localhost frontend shows ratio as a percentage.
             stats["ratio"] = stats["redundancy_percent"]
+        set_hardware_mode("SLEEP", "SLEEP CONSOLIDATE")
+        record_hardware_action(request, f"sleep:{reader.session_id}")
         return result
 
     @app.get(prefix + "/proactive-hint")
@@ -242,7 +337,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         return _MemoryPackResponse(path, reader.session_id, jobs, headers)
 
     @app.delete(prefix + "/recent")
-    def recent(session_id: str, response: Response,
+    def recent(session_id: str, request: Request, response: Response,
                body: Annotated[DeleteRecentRequest | None, Body()] = None,
                minutes: Annotated[float, Query(gt=0, allow_inf_nan=False)] = 5):
         reader = session(session_id, response, fallback=False)
@@ -258,7 +353,96 @@ def create_app(root: Path | None = None) -> FastAPI:
             except PermissionError as exc:
                 raise HTTPException(503, "A media file is locked. Retry to finish physical deletion.") from exc
             jobs.exports.pop(reader.session_id, None)
+            set_hardware_mode("PRIVACY", "PRIVACY PURGE")
+            record_hardware_action(request, f"privacy:{reader.session_id}")
             return result
+
+    @app.get("/api/hardware/session")
+    def hardware_get_session():
+        _, active_id = resolve_active_hardware_reader(None)
+        return {"session_id": active_id}
+
+    @app.post("/api/hardware/session")
+    def hardware_set_session(body: HardwareSessionRequest):
+        nonlocal ui_session_id
+        sanitized: str | None = None
+        if body.session_id is not None:
+            stripped = body.session_id.strip()
+            if stripped:
+                try:
+                    sanitized = session_name(stripped)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+        with hardware_lock:
+            ui_session_id = sanitized
+            return {"session_id": ui_session_id}
+
+    @app.get("/api/hardware/status")
+    def hardware_status(response: Response, session_id: str | None = Query(default=None)):
+        reader, active_id = resolve_active_hardware_reader(session_id)
+
+        events = reader.timeline() if reader is not None else []
+        n = len(events)
+        latest = events[-1] if events else None
+        s = max(0, min(100, round(latest["salience_score"] * 100))) if latest else 0
+        hint_info = (
+            search.hint(events, latest["event_id"])
+            if latest
+            else {"triggered": False, "similarity": 0.0, "related_event_id": None}
+        )
+        sim = max(0, min(100, round(hint_info["similarity"] * 100))) if hint_info["triggered"] else 0
+        rec_state = jobs.record_status(active_id)["state"] if active_id else "idle"
+
+        with hardware_lock:
+            now = time.monotonic()
+            current_decay = decay_step
+            current_seq = hardware_seq
+            current_action = hardware_action
+            if override_mode in {"PRIVACY", "SLEEP"} and now < override_until:
+                m = override_mode
+                msg = _ascii_short(override_msg, m)
+                elapsed_ratio = 1.0 - max(0.0, (override_until - now) / HARDWARE_OVERRIDE_SECONDS)
+                p = max(0, min(100, round(elapsed_ratio * 100)))
+            elif hint_info["triggered"]:
+                m = "DEJA_VU"
+                msg = _ascii_short(f"DEJA VU {sim}%", "DEJA VU")
+                p = sim
+            else:
+                m = "REC"
+                if rec_state == "recording":
+                    msg = _ascii_short(f"REC {latest['window_title']}" if latest else "RECORDING LIVE",
+                                       "RECORDING LIVE")
+                elif rec_state == "indexing":
+                    msg = "INDEXING MEMORY"
+                elif latest:
+                    msg = _ascii_short(latest["window_title"] or latest["kind"].upper(),
+                                       f"{latest['kind'].upper()} #{latest['event_id']}")
+                else:
+                    msg = "CORTEX READY"
+                p = max(0, min(100, round(latest["memory_strength"] * 100))) if latest else 0
+
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Cortex-Hardware-Seq"] = str(current_seq)
+        response.headers["X-Cortex-Hardware-Action"] = current_action
+        if active_id:
+            response.headers["X-Cortex-Session"] = quote(active_id)
+
+        return {
+            "m": m,
+            "s": int(s),
+            "n": int(n),
+            "sim": int(sim),
+            "msg": msg,
+            "p": int(p),
+            "decay_step": int(current_decay),
+        }
+
+    @app.post("/api/hardware/decay")
+    def hardware_decay(body: HardwareDecayRequest):
+        nonlocal decay_step
+        with hardware_lock:
+            decay_step = max(DECAY_STEP_MIN, min(DECAY_STEP_MAX, decay_step + body.delta))
+            return {"decay_step": decay_step}
 
     return app
 

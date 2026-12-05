@@ -98,10 +98,10 @@ def run_clips(
 
     if not video.exists():
         raise FileNotFoundError(f"source video not found: {video}")
-    if not ffmpeg_available():
-        raise RuntimeError("ffmpeg not found on PATH (required for clip extraction)")
-
     candidates = _load_candidates(root, session_id)
+    if not ffmpeg_available():
+        raise FileNotFoundError("ffmpeg not found on PATH (required for clip extraction)")
+
     source_duration, duration_source = _source_duration(root, session_id, video, duration)
 
     plans = plan_clips(

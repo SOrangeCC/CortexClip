@@ -196,19 +196,23 @@ def _plan(ctx: stage_registry.StageContext,
     """Describe what a real run would do, without touching the workspace."""
     entries: List[Dict[str, Any]] = []
     blocked_by: Optional[str] = None
+    ranges_available = None
     for name in selected:
-        decision = stage_registry.plan_stage(ctx, name)
         if blocked_by is not None:
             entries.append(stage_record(
                 name, "skipped", reason=f"upstream_blocked_by_{blocked_by}",
             ))
             continue
+        decision = stage_registry.plan_stage(ctx, name, ranges_available=ranges_available)
         if decision.action == "blocked":
             entries.append(stage_record(
                 name, "blocked", reason=decision.reason, error_class="prerequisite",
             ))
             blocked_by = name
             continue
+        if name == stage_registry.ASR_RANGES:
+            _, planned_ranges, _ = stage_registry.candidate_ranges(ctx)
+            ranges_available = bool(planned_ranges)
         entries.append(stage_record(name, "skipped", reason="dry_run"))
 
     state = new_state(ctx.session_id, request)

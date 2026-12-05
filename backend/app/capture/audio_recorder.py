@@ -333,6 +333,8 @@ class AudioRecorder:
                 self._active_spec = index
                 return segment
             failed.append(segment)
+            if self._stop_event.is_set():
+                break
         return failed[-1]
 
     def _record_one(self, spec: AudioInputSpec) -> AudioSegment:
@@ -366,13 +368,16 @@ class AudioRecorder:
         log_path = self.audio_dir / "ffmpeg.log"
         try:
             with log_path.open("ab") as log:
-                process = self._spawn(
-                    args,
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.DEVNULL,
-                    stderr=log,
-                )
+                # Publish the handle before a concurrent stop can take its snapshot.
                 with self._lock:
+                    if self._stop_event.is_set():
+                        raise InterruptedError("audio capture was stopped")
+                    process = self._spawn(
+                        args,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.DEVNULL,
+                        stderr=log,
+                    )
                     self._process = process
                 try:
                     returncode = int(process.wait())
@@ -453,16 +458,14 @@ class AudioRecorder:
         with self._lock:
             if self._thread is not None:
                 raise RuntimeError("audio recorder is already started")
-        self.audio_dir.mkdir(parents=True, exist_ok=True)
-        self._ensure_specs()
-        self._stop_event.clear()
-        self._first_segment.clear()
-        thread = threading.Thread(
-            target=self._capture_loop, name="cortexclip-audio", daemon=True,
-        )
-        with self._lock:
-            self._thread = thread
-        thread.start()
+            self.audio_dir.mkdir(parents=True, exist_ok=True)
+            self._ensure_specs()
+            self._stop_event.clear()
+            self._first_segment.clear()
+            self._thread = threading.Thread(
+                target=self._capture_loop, name="cortexclip-audio", daemon=True,
+            )
+            self._thread.start()
         self._first_segment.wait(timeout=self.startup_timeout)
 
     def _capture_loop(self) -> None:
@@ -483,9 +486,10 @@ class AudioRecorder:
 
     def stop(self) -> None:
         """Ask the loop to stop, end the chunk in flight, and join the thread."""
-        self._stop_event.set()
         with self._lock:
+            self._stop_event.set()
             process = self._process
+            thread = self._thread
         if process is not None:
             try:
                 if process.stdin is None:
@@ -494,17 +498,16 @@ class AudioRecorder:
                     process.stdin.write(b"q\n")
                     process.stdin.flush()
                 process.wait(timeout=min(self.stop_timeout, 2.0))
-            except (AttributeError, subprocess.TimeoutExpired):
-                process.terminate()
-            except OSError:
+            except (AttributeError, OSError, ValueError, subprocess.TimeoutExpired):
                 if process.poll() is None:
-                    process.terminate()
-        with self._lock:
-            thread = self._thread
+                    process.kill()
         if thread is not None:
             thread.join(timeout=self.stop_timeout)
+            if thread.is_alive():
+                raise CaptureUnavailable("audio recorder did not stop within the timeout")
             with self._lock:
-                self._thread = None
+                if self._thread is thread:
+                    self._thread = None
 
     def close(self) -> None:
         self.stop()

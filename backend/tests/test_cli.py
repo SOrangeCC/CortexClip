@@ -63,6 +63,17 @@ def test_cut_clips_missing_candidates_returns_prerequisite(tmp_path):
     assert code == 2
 
 
+def test_cut_clips_missing_ffmpeg_returns_prerequisite(tmp_path, monkeypatch, capsys):
+    from app.clips import pipeline
+
+    write_candidates(tmp_path, "s1", {"candidates": [{"start": 1, "end": 3}]})
+    video = tmp_path / "v.mp4"
+    video.touch()
+    monkeypatch.setattr(pipeline, "ffmpeg_available", lambda: False)
+    assert main(["--root", str(tmp_path), "cut-clips", "--session-id", "s1", "--video", str(video)]) == 2
+    assert "ffmpeg not found" in capsys.readouterr().err
+
+
 def test_prepare_review_writes_package(tmp_path):
     write_candidates(tmp_path, "s1", {
         "stream_duration": 100.0,

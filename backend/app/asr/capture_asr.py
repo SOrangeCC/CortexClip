@@ -83,7 +83,7 @@ def run_asr_for_capture(
             )
         """)
         for stored, (origin, recorded_offset) in sorted(chunks.items(), key=lambda item: item[1]):
-            if not force and _done(db, stored):
+            if not force and _done(db, stored, backend.name):
                 result.skipped += 1
                 continue
             try:
@@ -126,7 +126,7 @@ def run_asr_for_capture(
                         result.skipped += 1
                         continue
                     # Another indexer may have finished while the model ran.
-                    if not media.is_file() or (not force and _done(db, stored)):
+                    if not media.is_file() or (not force and _done(db, stored, backend.name)):
                         result.skipped += 1
                         continue
                     db.execute("DELETE FROM asr_segments WHERE audio_segment_path = ?", (stored,))
@@ -146,7 +146,14 @@ def run_asr_for_capture(
     return result
 
 
-def _done(db: sqlite3.Connection, path: str) -> bool:
+def _done(db: sqlite3.Connection, path: str, backend: str) -> bool:
+    # Older CLI versions could leave fake transcripts marked complete even
+    # when the operator had configured a speech model.
+    if backend != FakeASRBackend.name and db.execute(
+        "SELECT 1 FROM asr_segments WHERE audio_segment_path = ? AND source = ? LIMIT 1",
+        (path, FakeASRBackend.name),
+    ).fetchone():
+        return False
     return db.execute("""
         SELECT 1 FROM capture_asr_done WHERE audio_segment_path = ?
         UNION ALL SELECT 1 FROM asr_segments WHERE audio_segment_path = ? LIMIT 1

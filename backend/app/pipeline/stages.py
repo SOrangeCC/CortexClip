@@ -121,15 +121,18 @@ def _build_backend(ctx: StageContext) -> ASRBackend:
 
 # --- planning ----------------------------------------------------------------
 
-def plan_stage(ctx: StageContext, name: str) -> StageDecision:
+def plan_stage(ctx: StageContext, name: str, *, ranges_available: Optional[bool] = None) -> StageDecision:
     """Decide whether one stage can run, before any work starts."""
     spec = SPEC_BY_NAME.get(name)
     if spec is None:
         raise ValueError(f"unknown stage {name!r}")
     if spec.needs_candidates and not candidates_path(ctx.root, ctx.session_id).exists():
         return StageDecision("blocked", "missing_candidates")
-    if spec.needs_ranges and not _ranges(ctx):
-        return StageDecision("blocked", "missing_asr_ranges")
+    if spec.needs_ranges:
+        if ranges_available is None:
+            ranges_available = bool(_ranges(ctx))
+        if not ranges_available:
+            return StageDecision("blocked", "missing_asr_ranges")
     if spec.needs_video and ctx.video is None:
         return StageDecision("blocked", "missing_video")
     if spec.needs_video and not Path(ctx.video).exists():
@@ -139,16 +142,22 @@ def plan_stage(ctx: StageContext, name: str) -> StageDecision:
 
 # --- executors ---------------------------------------------------------------
 
-def run_asr_ranges(ctx: StageContext) -> StageOutcome:
+def candidate_ranges(ctx: StageContext) -> tuple[int, List[ASRRange], Optional[float]]:
     payload = read_candidates(ctx.root, ctx.session_id)
     windows = candidate_windows(payload)
+    duration = stream_duration(payload)
     ranges = build_ranges(
         [window.to_dict() for window in windows],
-        stream_duration(payload),
+        duration,
         float(_option(ctx, "context_before", 60.0)),
         float(_option(ctx, "context_after", 60.0)),
         float(_option(ctx, "merge_gap", 0.0)),
     )
+    return len(windows), ranges, duration
+
+
+def run_asr_ranges(ctx: StageContext) -> StageOutcome:
+    count, ranges, duration = candidate_ranges(ctx)
     transcript.write_ranges(
         ctx.root,
         ctx.session_id,
@@ -160,12 +169,12 @@ def run_asr_ranges(ctx: StageContext) -> StageOutcome:
                 "merge_gap": float(_option(ctx, "merge_gap", 0.0)),
                 "backend": None,
             },
-            "candidate_count": len(windows),
-            "stream_duration": stream_duration(payload),
+            "candidate_count": count,
+            "stream_duration": duration,
         },
     )
     return StageOutcome(
-        summary={"candidates": len(windows), "ranges": len(ranges)},
+        summary={"candidates": count, "ranges": len(ranges)},
         artifacts={"asr_ranges": str(transcript.ranges_path(ctx.root, ctx.session_id))},
     )
 

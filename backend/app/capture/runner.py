@@ -232,17 +232,13 @@ def run_capture(
     })
 
     recorder: Optional[Any] = None
-    ticks = 0
+    sampler: Optional[ScreenSampler] = None
     keyframes = 0
     duplicates = 0
     status = "stopped"
 
     def record_tick(sample: Any) -> None:
         nonlocal keyframes, duplicates
-        if sample.is_duplicate:
-            duplicates += 1
-        else:
-            keyframes += 1
         reference = (recorder.segment_at(sample.timestamp_ms / 1000.0)
                      if recorder is not None else None)
         store.log_event(
@@ -257,6 +253,10 @@ def run_capture(
             fingerprint=sample.fingerprint,
             created_at_ms=int(round(float(clock()) * 1000.0)),
         )
+        if sample.is_duplicate:
+            duplicates += 1
+        else:
+            keyframes += 1
 
     try:
         if audio:
@@ -278,6 +278,8 @@ def run_capture(
                 warnings.append(f"audio capture is unavailable: {exc}")
                 recorder = None
                 audio = False
+                if not screen:
+                    raise
 
         if screen:
             sampler = ScreenSampler(
@@ -293,8 +295,8 @@ def run_capture(
                 sleep=sleep,
                 window_allowed=allow_window,
             )
-            ticks = sampler.run(float("inf") if duration is None else duration,
-                                record_tick, stop_event=stop_event)
+            sampler.run(float("inf") if duration is None else duration,
+                        record_tick, stop_event=stop_event)
         else:
             _idle_for(float("inf") if duration is None else duration, sleep, stop_event)
     except KeyboardInterrupt:
@@ -303,11 +305,21 @@ def run_capture(
         status = "failed"
         raise
     finally:
+        ticks = sampler.ticks if sampler is not None else 0
+        final_error = None
+        audio_segments = 0
         if recorder is not None:
             try:
                 recorder.stop()
-            except Exception as exc:  # noqa: BLE001 - never mask the real failure
-                warnings.append(f"audio recorder did not stop cleanly: {exc}")
+                segments = recorder.segments()
+                audio_segments = len(segments)
+                if not screen and not any(segment.status == "complete" for segment in segments):
+                    raise CaptureUnavailable("audio capture produced no usable audio segments")
+            except Exception as exc:
+                warnings.append(str(exc))
+                if status != "failed":
+                    final_error = exc
+                status = "failed"
         ended_ms = int(round(float(clock()) * 1000.0))
         events = 0
         try:
@@ -325,12 +337,13 @@ def run_capture(
                 "duplicates": duplicates,
                 "excluded_ticks": ticks - keyframes - duplicates,
                 "events": events,
-                "audio_segments": (len(recorder.segments())
-                                   if recorder is not None else 0),
+                "audio_segments": audio_segments,
                 "warnings": warnings,
             })
         finally:
             store.close()
+        if final_error is not None:
+            raise final_error
 
     return CaptureSummary(
         session_id=session_id,
@@ -348,7 +361,7 @@ def run_capture(
         keyframes=keyframes,
         duplicates=duplicates,
         events=events,
-        audio_segments=(len(recorder.segments()) if recorder is not None else 0),
+        audio_segments=audio_segments,
         screen=screen,
         audio=audio,
         warnings=warnings,

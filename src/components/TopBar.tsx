@@ -84,6 +84,7 @@ export function TopBar(p: Props) {
             <>
               <Loader2 size={13} className="animate-spin" />
               <span role="status">{pendingLabel}</span>
+              <span className="tabular-nums" aria-label="录制时长">{mmss(p.elapsed)}</span>
             </>
           ) : p.recording ? (
             <>
@@ -91,13 +92,16 @@ export function TopBar(p: Props) {
                 <i className="absolute inset-0 animate-breathe rounded-full bg-emeraldx" />
                 <i className="relative h-2.5 w-2.5 rounded-full bg-emeraldx" />
               </span>
-              录制中 <span className="tabular-nums">{mmss(p.elapsed)}</span>
+              录制中 <span className="tabular-nums" aria-label="录制时长">{mmss(p.elapsed)}</span>
               <Square size={10} className="ml-0.5 fill-current" />
             </>
           ) : (
             <>
               <Circle size={11} className="fill-coral text-coral" />
               开始录制
+              {p.recordState === 'stopped' && p.elapsed > 0 && (
+                <span className="tabular-nums text-label2" aria-label="上次录制时长">{mmss(p.elapsed)}</span>
+              )}
             </>
           )}
         </button>

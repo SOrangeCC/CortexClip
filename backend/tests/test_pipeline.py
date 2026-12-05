@@ -55,6 +55,18 @@ def test_missing_candidates_blocks_first_stage(tmp_path):
     assert result["stages"][1]["status"] == "skipped"
 
 
+def test_dry_run_uses_ranges_planned_in_this_run(tmp_path):
+    video = tmp_path / "source.mp4"
+    video.touch()
+    _candidates(tmp_path)
+    result = run_pipeline(tmp_path, "s1", video=video, dry_run=True)
+    assert result["exit_code"] == EXIT_OK
+    assert all(stage["reason"] == "dry_run" for stage in result["stages"])
+    assert not (processed_dir(tmp_path, "s1") / "asr_ranges.json").exists()
+    partial = run_pipeline(tmp_path, "s1", video=video, from_stage="asr-audio", dry_run=True)
+    assert partial["stages"][0]["reason"] == "missing_asr_ranges"
+
+
 def test_ranges_and_transcribe_with_fake_backend(tmp_path):
     _candidates(tmp_path)
     first = run_pipeline(tmp_path, "s1", from_stage="asr-ranges", to_stage="asr-ranges")

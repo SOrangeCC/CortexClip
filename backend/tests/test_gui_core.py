@@ -68,6 +68,7 @@ def test_review_facade_prepares_and_saves(tmp_path):
     save_review(package)
     path = review_path(tmp_path, "s1")
     assert path.exists()
+    assert Project.open(tmp_path).session("s1").review_path == path
     loaded = load_review(path)
     assert len(selected_windows(loaded)) == 1
 

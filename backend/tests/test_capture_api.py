@@ -2,6 +2,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing
+from datetime import datetime
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -94,10 +95,12 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert status == 200
     assert headers["X-Cortex-Session"] == directory.name
     old, recent = events
-    assert set(recent) == {"event_id", "time", "app", "window_title", "kind", "summary",
+    assert set(recent) == {"event_id", "time", "recorded_at", "app", "window_title", "kind", "summary",
                           "keywords", "salience_score", "memory_strength", "base_strength",
                           "is_starred", "duration", "frame_path", "asr", "breakdown", "category"}
     assert recent["asr"][0]["t"] == recent["time"]
+    assert old["recorded_at"] == ORIGIN
+    assert recent["recorded_at"] == ORIGIN + 309_000
     _, browser_headers, browser_events = client("GET", route + "/timeline",
                                               headers={"Origin": "http://127.0.0.1:5173"})
     assert browser_headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:5173"
@@ -107,7 +110,10 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     frame_route = "/api/" + recent["frame_path"].split("/api/", 1)[1]
     assert client("GET", frame_route)[1].get_content_type() == "image/jpeg"
     assert client("GET", route + "/frames/memory.db")[0] == 404
-    assert client("POST", route + "/recall", {"query": "CUDA error"})[2]["hits"][0]["event_id"] == 2
+    recall = client("POST", route + "/recall", {"query": "CUDA error"})[2]
+    assert recall["hits"][0]["event_id"] == 2
+    actual_time = datetime.fromtimestamp(recent["recorded_at"] / 1000).strftime("%Y-%m-%d %H:%M:%S")
+    assert actual_time in recall["answer"]
     assert {node["id"] for node in client("GET", route + "/graph")[2]["nodes"]} == {1, 2}
     stats = client("POST", route + "/consolidate", {})[2]["compression_stats"]
     assert stats == {"raw_frames": 3, "memories": 2, "ratio": 2 / 3, "redundancy_percent": 33.3}
@@ -231,3 +237,178 @@ def test_recording_start_is_nonblocking_and_stop_is_cooperative(tmp_path, client
     assert client("GET", route + "/status")[2]["state"] == "recording"
     assert client("POST", route + "/stop")[2]["state"] == "stopping"
     assert _wait(client, route + "/status", "stopped")["capture"]["events"] == 3
+
+
+def _assert_hardware_shape(status_payload):
+    assert set(status_payload) == {"m", "s", "n", "sim", "msg", "p", "decay_step"}
+    assert isinstance(status_payload["msg"], str)
+    assert len(status_payload["msg"]) <= 20
+    assert all(0x20 <= ord(ch) <= 0x7E for ch in status_payload["msg"])
+    assert 0 <= status_payload["s"] <= 100
+    assert 0 <= status_payload["sim"] <= 100
+    assert 0 <= status_payload["p"] <= 100
+
+
+def test_hardware_status_empty_workspace(client):
+    status, _, data = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(data)
+    assert data["m"] == "REC"
+    assert data["n"] == 0
+    assert data["s"] == 0
+    assert data["sim"] == 0
+    assert data["p"] == 0
+    assert data["msg"] == "CORTEX READY"
+    assert data["decay_step"] == 0
+
+
+def test_hardware_status_seeded_session_and_deja_vu(tmp_path, client):
+    directory = _seed(tmp_path)
+
+    status, _, auto_data = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(auto_data)
+    assert auto_data["n"] == 2
+
+    status, _, explicit_data = client("GET", f"/api/hardware/status?session_id={directory.name}")
+    assert status == 200
+    assert explicit_data == auto_data
+
+    assert client("GET", "/api/hardware/status?session_id=..")[0] == 400
+
+    with closing(sqlite3.connect(directory / "memory.db")) as db:
+        db.execute("UPDATE episodic_index SET keywords = ? WHERE event_id IN (1, 2)",
+                   (json.dumps(["CUDA", "OOM"]),))
+        db.commit()
+
+    status, _, deja_data = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(deja_data)
+    assert deja_data["m"] == "DEJA_VU"
+    assert deja_data["sim"] == 100
+    assert deja_data["p"] == 100
+    assert deja_data["msg"] == "DEJA VU 100%"
+
+
+def test_hardware_status_temporary_modes_and_expiration(tmp_path, monkeypatch, client):
+    from app.api import server as server_module
+
+    directory = _seed(tmp_path)
+    real_monotonic = time.monotonic
+    offset = 0.0
+    monkeypatch.setattr(server_module.time, "monotonic", lambda: real_monotonic() + offset)
+
+    assert client("POST", f"{PREFIX}/{directory.name}/consolidate", {})[0] == 200
+    status, _, sleep_data = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(sleep_data)
+    assert sleep_data["m"] == "SLEEP"
+    assert sleep_data["msg"] == "SLEEP CONSOLIDATE"
+
+    offset += 4.5
+    status, _, after_sleep = client("GET", "/api/hardware/status")
+    assert status == 200
+    assert after_sleep["m"] != "SLEEP"
+
+    assert client("DELETE", f"{PREFIX}/{directory.name}/recent?minutes=5")[0] == 200
+    status, _, privacy_data = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(privacy_data)
+    assert privacy_data["m"] == "PRIVACY"
+    assert privacy_data["msg"] == "PRIVACY PURGE"
+
+    offset += 4.5
+    status, _, after_privacy = client("GET", "/api/hardware/status")
+    assert status == 200
+    assert after_privacy["m"] == "REC"
+
+
+def test_hardware_decay_clamping_and_validation(client):
+    status, _, res = client("POST", "/api/hardware/decay", {"delta": -1})
+    assert status == 200 and res == {"decay_step": 0}
+
+    for expected in range(1, 11):
+        status, _, res = client("POST", "/api/hardware/decay", {"delta": 1})
+        assert status == 200 and res == {"decay_step": expected}
+
+    status, _, res = client("POST", "/api/hardware/decay", {"delta": 1})
+    assert status == 200 and res == {"decay_step": 10}
+    assert client("GET", "/api/hardware/status")[2]["decay_step"] == 10
+
+    status, _, res = client("POST", "/api/hardware/decay", {"delta": -1})
+    assert status == 200 and res == {"decay_step": 9}
+    assert client("GET", "/api/hardware/status")[2]["decay_step"] == 9
+
+    assert client("POST", "/api/hardware/decay", {"delta": 0})[0] == 422
+    assert client("POST", "/api/hardware/decay", {"delta": 2})[0] == 422
+
+
+def test_star_latest_event_endpoint(tmp_path, client):
+    empty_dir = tmp_path / "sessions" / "empty-sess"
+    empty_dir.mkdir(parents=True)
+    with TimelineStore.open(empty_dir / "memory.db"):
+        pass
+
+    assert client("POST", f"{PREFIX}/empty-sess/events/latest/star", {"starred": True})[0] == 404
+
+    directory = _seed(tmp_path)
+    assert client("POST", f"{PREFIX}/{directory.name}/events/not-an-int/star", {"starred": True})[0] == 422
+
+    status, _, starred = client("POST", f"{PREFIX}/{directory.name}/events/latest/star", {"starred": True})
+    assert status == 200
+    assert starred["event_id"] == 2
+    assert starred["is_starred"] is True
+    assert starred["memory_strength"] == 1.0
+
+    status, _, unstarred = client("POST", f"{PREFIX}/{directory.name}/events/latest/star", {"starred": False})
+    assert status == 200
+    assert unstarred["event_id"] == 2
+    assert unstarred["is_starred"] is False
+    assert unstarred["memory_strength"] < 1.0
+
+
+def test_hardware_session_selection_and_action_headers(tmp_path, client):
+    _seed(tmp_path)
+    newer = tmp_path / "sessions" / "newer-session"
+    (newer / "frames").mkdir(parents=True)
+    with TimelineStore.open(newer / "memory.db") as store:
+        frame = "frames/frame_000001.jpg"
+        (newer / frame).write_bytes(b"\xff\xd8offline fixture\xff\xd9")
+        store.log_event(timestamp_ms=ORIGIN + 500_000, frame_path=frame, window_title="Newer Window")
+    index_session(tmp_path, "newer-session", MockVLMBackend())
+
+    assert client("GET", "/api/hardware/session")[2] == {"session_id": "newer-session"}
+    assert client("POST", "/api/hardware/session", {"session_id": ".."})[0] == 400
+    assert client("POST", "/api/hardware/session", {"session_id": "capture-api-test"})[2] == {
+        "session_id": "capture-api-test"
+    }
+    assert client("GET", "/api/hardware/session")[2] == {"session_id": "capture-api-test"}
+    status, headers, payload = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(payload)
+    assert payload["n"] == 2
+    assert headers["X-Cortex-Session"] == "capture-api-test"
+    assert headers["X-Cortex-Hardware-Seq"] == "0"
+
+    # Browser-originated writes do NOT advance X-Cortex-Hardware-Seq.
+    browser = {"Origin": "http://127.0.0.1:5173"}
+    assert client("POST", f"{PREFIX}/capture-api-test/events/latest/star", {"starred": True}, headers=browser)[0] == 200
+    assert client("POST", f"{PREFIX}/capture-api-test/consolidate", {}, headers=browser)[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status", headers=browser)
+    assert headers["X-Cortex-Hardware-Seq"] == "0"
+
+    # Non-browser (hardware bridge) writes increment seq and record action.
+    assert client("POST", f"{PREFIX}/capture-api-test/events/latest/star", {"starred": True})[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "1"
+    assert headers["X-Cortex-Hardware-Action"] == "star:capture-api-test:2"
+
+    assert client("POST", f"{PREFIX}/capture-api-test/consolidate", {})[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "2"
+    assert headers["X-Cortex-Hardware-Action"] == "sleep:capture-api-test"
+
+    assert client("DELETE", f"{PREFIX}/capture-api-test/recent?minutes=5")[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "3"
+    assert headers["X-Cortex-Hardware-Action"] == "privacy:capture-api-test"
