@@ -38,7 +38,7 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] p-3.5">
+        <div className="animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
           <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
           <div className="space-y-0.5">
             {BLACKLIST_APPS.map((a) => {

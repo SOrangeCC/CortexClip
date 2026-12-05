@@ -77,7 +77,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
             正在回放今日 360 帧原始采集，提炼高价值情景记忆…
           </div>
         ) : (
-          <div className="scroll-thin space-y-5 overflow-y-auto p-5">
+          <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
             <div className="grid grid-cols-3 items-center gap-3">
               <Metric label="原始采集" value={stats.raw_frames} unit="帧" color={C.slate} />
               <Metric label="提炼长期记忆" value={stats.memories} unit="条" color={C.violet} />
@@ -117,14 +117,15 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
                 })}
               </div>
             </section>
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button onClick={onClose} className="btn">关闭</button>
-              <button onClick={copy} className="btn-primary">
-                <Copy size={13} />
-                一键复制 Markdown
-              </button>
-            </div>
+          </div>
+        )}
+        {!busy && data && stats && (
+          <div className="flex justify-end gap-2 border-t-[0.5px] border-sep px-5 py-3">
+            <button onClick={onClose} className="btn">关闭</button>
+            <button onClick={copy} className="btn btn-primary">
+              <Copy size={13} />
+              一键复制 Markdown
+            </button>
           </div>
         )}
       </div>

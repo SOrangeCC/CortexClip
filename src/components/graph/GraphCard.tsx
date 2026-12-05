@@ -36,7 +36,7 @@ export function GraphCard({ event, onJump, onClose }: Props) {
         <button onClick={onClose} aria-label="关闭记忆卡" className="flex h-6 w-6 items-center justify-center rounded-full bg-fill text-label2 transition-colors hover:bg-fillstrong hover:text-label">
           <X size={14} />
         </button>
-        <button onClick={() => onJump(event.event_id)} className="btn-primary">
+        <button onClick={() => onJump(event.event_id)} className="btn btn-primary">
           跳转到时间轴
           <ArrowRight size={13} strokeWidth={1.8} />
         </button>
