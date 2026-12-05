@@ -93,3 +93,93 @@ def test_capture_asr_path_clock_retry_and_fusion(tmp_path, capsys):
     row, = read_episodic_index(tmp_path, "test")
     assert "[fake" in row["asr_text"]
     assert row["salience_hint"] >= 0.85
+
+
+def test_gemini_chat_asr_reuses_vlm_env_retries_and_writes_segments(tmp_path, monkeypatch):
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+    from app.asr.capture_backends import create_capture_asr_backend
+
+    session = tmp_path / "sessions" / "gemini-asr"
+    audio = session / "audio"
+    audio.mkdir(parents=True)
+    with TimelineStore.open(session / "memory.db"):
+        pass
+    _write_wav(audio / "seg_000001_1000.wav")
+
+    monkeypatch.setenv("CORTEX_VLM_BASE_URL", "https://api.openai-next.com")
+    monkeypatch.setenv("CORTEX_VLM_API_KEY", "test-fake-key")
+    monkeypatch.setenv("CORTEX_VLM_MODEL", "gemini-4-hydrogen")
+    monkeypatch.setenv("CORTEX_ASR_BACKEND", "gemini")
+
+    attempts = []
+
+    class _FakeResp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self) -> bytes:
+            return self._body
+
+        def close(self) -> None:
+            pass
+
+    def fake_urlopen(request, timeout=None):
+        attempts.append({
+            "url": request.full_url,
+            "auth": request.get_header("Authorization"),
+            "payload": json.loads(request.data.decode("utf-8")),
+        })
+        if len(attempts) == 1:
+            raise urllib.error.HTTPError(
+                request.full_url,
+                429,
+                "Too Many Requests",
+                {"Retry-After": "0"},
+                io.BytesIO(b"rate limited"),
+            )
+        content = (
+            "```json\n"
+            '{"language":"zh","segments":[{"start":0.1,"end":0.9,"text":"测试语音转写"}]}\n'
+            "```"
+        )
+        return _FakeResp(json.dumps({
+            "choices": [{"message": {"content": content}}],
+        }).encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    backend = create_capture_asr_backend("gemini", tmp_path, "gemini-asr")
+    backend._sleep = lambda _s: None
+
+    result = run_asr_for_capture(tmp_path, "gemini-asr", backend)
+    assert result.processed == 1
+    assert result.segments_written == 1
+    assert len(attempts) == 2
+    assert attempts[0]["url"] == "https://api.openai-next.com/v1/chat/completions"
+    assert attempts[0]["auth"] == "Bearer test-fake-key"
+    assert attempts[0]["payload"]["model"] == "gemini-4-hydrogen"
+    parts = attempts[0]["payload"]["messages"][0]["content"]
+    assert any(p.get("type") == "input_audio" and p["input_audio"]["format"] == "wav" for p in parts)
+
+    with closing(sqlite3.connect(session / "memory.db")) as db:
+        rows = db.execute("SELECT begin_ms, end_ms, text, language, source FROM asr_segments").fetchall()
+    assert rows == [(1100, 1900, "测试语音转写", "zh", "gemini-chat-asr")]
+
+
+def test_gemini_chat_asr_handles_silence_and_plain_text_fallback():
+    from app.asr.capture_backends import _parse_chat_transcription
+
+    assert _parse_chat_transcription('{"language":"","segments":[]}', 2.0) == {
+        "language": None,
+        "segments": [],
+    }
+    assert _parse_chat_transcription("[silence]", 2.0) == {
+        "language": None,
+        "segments": [],
+    }
+    assert _parse_chat_transcription("Hello world from audio", 1.5) == {
+        "language": None,
+        "segments": [{"begin_ms": 0, "end_ms": 1500, "text": "Hello world from audio"}],
+    }

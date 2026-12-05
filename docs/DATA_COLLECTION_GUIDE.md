@@ -5,7 +5,8 @@
 ## 1. 环境准备（仅首次）
 - **Python 3.10–3.14**（安装时勾选 `Add Python to PATH`）
 - **FFmpeg（可选但推荐）**：若需同时录麦克风/桌面音频，请确保 `ffmpeg.exe` 与 `ffprobe.exe` 在系统 `PATH` 或 `C:\ffmpeg\bin` 目录；若无 FFmpeg 仍可正常采集屏幕关键帧与窗口上下文。
-- **可选云端 VLM/ASR 配置**：如需录制停下后自动用云端 VLM 生成高质量摘要，复制根目录 `collect.env.example` 为 `.env.collect`，填入你自己的 `CORTEX_VLM_BASE_URL`、`CORTEX_VLM_API_KEY`、`CORTEX_VLM_MODEL`（**切勿把 `.env.collect` 提交到 Git**）。若不配置，系统会自动走离线 Mock VLM，不影响采集原始画面与音频。
+- **可选云端 VLM/ASR 配置（推荐：Gemini 一个 Key 全包看图摘要 + 语音转写）**：
+  复制根目录 `collect.env.example` 为 `.env.collect`，把 `CORTEX_VLM_API_KEY` 改成你的真实 Key（其余已预设好中转站与模型），保存后重新双击 `start-collect.bat` 即可自动生效（**`.env.collect` 已被 `.gitignore` 忽略，切勿提交到 Git**）。若不配置，系统会自动走离线 Mock VLM，不影响采集原始画面与音频。
 
 ## 2. 一键启动采集
 1. 同步最新仓库并双击根目录的 **`start-collect.bat`**（或在 PowerShell 运行 `.\scripts\start-collect.ps1`）。

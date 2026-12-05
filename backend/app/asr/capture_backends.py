@@ -2,19 +2,34 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
+import time
 import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
 
 from ..storage.fsutil import scratch_directory
-from ..vlm.local_vlm import VLMUnavailable, normalize_endpoint
+from ..vlm.local_vlm import (
+    API_KEY_ENV_VAR,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_RETRY_BACKOFF_SECONDS,
+    ENDPOINT_ENV_VARS,
+    MAX_RETRY_BACKOFF_SECONDS,
+    MODEL_ENV_VAR,
+    SERVER_MODEL_ENV_VAR,
+    VLMResponseError,
+    VLMUnavailable,
+    _extract_openai_content,
+    normalize_endpoint,
+)
 from .backend import ASRBackend, AudioRef, FakeASRBackend
 from .device import ASRDeviceUnavailable
 from .qwen_backend import Qwen3ASRBackend
@@ -90,12 +105,15 @@ class OpenAICompatASRBackend(ASRBackend):
         base = (endpoint or os.environ.get("CORTEX_ASR_ENDPOINT") or
                 "http://127.0.0.1:8080/v1").rstrip("/")
         base = base.removesuffix("/audio/transcriptions")
+        self.api_key = (os.environ.get("CORTEX_ASR_API_KEY") or "").strip() or None
         try:
-            self.endpoint = normalize_endpoint(base).removesuffix("/chat/completions") + "/audio/transcriptions"
+            self.endpoint = (
+                normalize_endpoint(base, allow_remote=bool(self.api_key)).removesuffix("/chat/completions")
+                + "/audio/transcriptions"
+            )
         except VLMUnavailable as exc:
             raise ASRDeviceUnavailable(str(exc)) from exc
         self.model = model or os.environ.get("CORTEX_ASR_SERVER_MODEL") or "whisper-1"
-        self.api_key = os.environ.get("CORTEX_ASR_API_KEY")
         self.ffmpeg = ffmpeg
 
     def transcribe(self, audio: AudioRef) -> dict:
@@ -138,6 +156,214 @@ class OpenAICompatASRBackend(ASRBackend):
     normalize = staticmethod(_normalize)
 
 
+def _read_wav_bytes(audio: AudioRef, ffmpeg: str) -> bytes:
+    media = Path(audio.source)
+    if media.suffix.lower() == ".wav" and audio.start == 0:
+        return media.read_bytes()
+    with scratch_directory(media.parent, ".asr-upload-") as folder:
+        wav = folder / "capture.wav"
+        _audio_wav(audio, wav, ffmpeg)
+        return wav.read_bytes()
+
+
+def _parse_chat_transcription(raw_text: str, duration_s: float) -> dict:
+    cleaned = raw_text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE | re.DOTALL).strip()
+    duration_ms = max(100, round(duration_s * 1000))
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        parsed = None
+
+    if isinstance(parsed, dict):
+        language = str(parsed.get("language") or "").strip() or None
+        raw_segments = parsed.get("segments")
+        if isinstance(raw_segments, list):
+            segments = []
+            for row in raw_segments:
+                if not isinstance(row, dict):
+                    continue
+                text = str(row.get("text") or "").strip()
+                if not text:
+                    continue
+                try:
+                    begin_ms = max(0, min(duration_ms, round(float(row.get("start", 0.0)) * 1000)))
+                    end_ms = max(begin_ms, min(duration_ms, round(float(row.get("end", duration_s)) * 1000)))
+                except (TypeError, ValueError):
+                    begin_ms, end_ms = 0, duration_ms
+                segments.append({"begin_ms": begin_ms, "end_ms": end_ms, "text": text})
+            return {"language": language, "segments": segments}
+        text = str(parsed.get("text") or "").strip()
+        if text:
+            return {"language": language, "segments": [{"begin_ms": 0, "end_ms": duration_ms, "text": text}]}
+        return {"language": language, "segments": []}
+
+    if cleaned and not re.fullmatch(r"(?:\[?\s*(?:silence|no speech|无语音|静音)\s*\]?)", cleaned, re.IGNORECASE):
+        return {"language": None, "segments": [{"begin_ms": 0, "end_ms": duration_ms, "text": cleaned}]}
+    return {"language": None, "segments": []}
+
+
+class GeminiChatASRBackend(ASRBackend):
+    """Transcribe captured audio via an OpenAI-compatible multimodal chat endpoint."""
+
+    name = "gemini-chat-asr"
+
+    def __init__(
+        self,
+        model: str | None = None,
+        *,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        ffmpeg: str = "ffmpeg",
+        timeout: float = 120.0,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        retry_backoff: float = DEFAULT_RETRY_BACKOFF_SECONDS,
+        sleep=time.sleep,
+    ):
+        raw_key = api_key if api_key is not None else (
+            os.environ.get("CORTEX_ASR_API_KEY") or os.environ.get(API_KEY_ENV_VAR)
+        )
+        self.api_key = (raw_key or "").strip() or None
+
+        base = (endpoint or "").strip()
+        if not base:
+            for env_name in ("CORTEX_ASR_ENDPOINT", "CORTEX_ASR_BASE_URL", *ENDPOINT_ENV_VARS):
+                candidate = (os.environ.get(env_name) or "").strip()
+                if candidate:
+                    base = candidate
+                    break
+        try:
+            self.endpoint = normalize_endpoint(base or "http://127.0.0.1:8080/v1", allow_remote=bool(self.api_key))
+        except VLMUnavailable as exc:
+            raise ASRDeviceUnavailable(str(exc)) from exc
+
+        resolved_model = ""
+        for candidate in (
+            model,
+            os.environ.get("CORTEX_ASR_SERVER_MODEL"),
+            os.environ.get("CORTEX_ASR_MODEL"),
+            os.environ.get(SERVER_MODEL_ENV_VAR),
+            os.environ.get(MODEL_ENV_VAR),
+        ):
+            text = str(candidate or "").strip()
+            if text:
+                resolved_model = text
+                break
+        self.model = resolved_model or "gemini-4-hydrogen"
+        self.ffmpeg = ffmpeg
+        self.timeout = max(1e-3, float(timeout))
+        self.max_retries = max(0, int(max_retries))
+        self.retry_backoff = max(0.0, float(retry_backoff))
+        self._sleep = sleep
+
+    def transcribe(self, audio: AudioRef) -> dict:
+        data = _read_wav_bytes(audio, self.ffmpeg)
+        duration_s = max(0.1, float(audio.end) - float(audio.start))
+        prompt = (
+            "Transcribe all spoken speech in this audio clip accurately in its original language. "
+            "Return strict JSON only (no markdown explanation): "
+            '{"language":"zh","segments":[{"start":0.0,"end":'
+            f"{duration_s:.2f}"
+            ',"text":"..."}]}. '
+            'If there is only silence or non-speech noise, return {"language":"","segments":[]}.'
+        )
+        payload = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": prompt},
+                        {
+                            "type": "input_audio",
+                            "input_audio": {
+                                "data": base64.b64encode(data).decode("ascii"),
+                                "format": "wav",
+                            },
+                        },
+                    ],
+                }
+            ],
+            "temperature": 0.0,
+            "max_tokens": 1024,
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "CortexClip/1.0",
+        }
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        request = urllib.request.Request(
+            self.endpoint,
+            json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers,
+            method="POST",
+        )
+        response = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                response = urllib.request.urlopen(request, timeout=self.timeout)
+                break
+            except urllib.error.HTTPError as exc:
+                if (exc.code == 429 or 500 <= exc.code < 600) and attempt < self.max_retries:
+                    delay = min(MAX_RETRY_BACKOFF_SECONDS, self.retry_backoff * (2 ** attempt))
+                    retry_after_raw = exc.headers.get("Retry-After") if exc.headers is not None else None
+                    if retry_after_raw is not None:
+                        try:
+                            retry_after = float(str(retry_after_raw).strip())
+                        except (TypeError, ValueError):
+                            retry_after = 0.0
+                        if math.isfinite(retry_after) and retry_after > 0:
+                            delay = min(MAX_RETRY_BACKOFF_SECONDS, max(delay, retry_after))
+                    close_exc = getattr(exc, "close", None)
+                    if callable(close_exc):
+                        try:
+                            close_exc()
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self._sleep(delay)
+                    continue
+                detail = ""
+                try:
+                    detail = exc.read().decode("utf-8", "replace")[:300]
+                except Exception:  # noqa: BLE001
+                    pass
+                finally:
+                    close_exc = getattr(exc, "close", None)
+                    if callable(close_exc):
+                        try:
+                            close_exc()
+                        except Exception:  # noqa: BLE001
+                            pass
+                suffix = f": {detail}" if detail else ""
+                raise ASRDeviceUnavailable(
+                    f"Gemini chat ASR returned HTTP {exc.code} at {self.endpoint}{suffix}"
+                ) from exc
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                raise ASRDeviceUnavailable(f"Gemini chat ASR unavailable at {self.endpoint}: {exc}") from exc
+
+        try:
+            body = json.load(response)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError("Gemini chat ASR returned invalid JSON") from exc
+        finally:
+            close_resp = getattr(response, "close", None)
+            if callable(close_resp):
+                try:
+                    close_resp()
+                except Exception:  # noqa: BLE001
+                    pass
+
+        try:
+            content = _extract_openai_content(body)
+        except VLMResponseError as exc:
+            raise ValueError(str(exc)) from exc
+        return _parse_chat_transcription(content, duration_s)
+
+    normalize = staticmethod(_normalize)
+
+
 class CaptureQwenBackend(Qwen3ASRBackend):
     """Decode capture's source container to the PCM input Qwen expects."""
 
@@ -170,6 +396,8 @@ def create_capture_asr_backend(name: str, root: Path, session_id: str, *,
         return WhisperASRBackend(model, ffmpeg=ffmpeg)
     if name == "openai":
         return OpenAICompatASRBackend(model, endpoint=endpoint, ffmpeg=ffmpeg)
+    if name in {"gemini", "gemini-audio", "chat-audio"}:
+        return GeminiChatASRBackend(model, endpoint=endpoint, ffmpeg=ffmpeg)
     if name == "qwen3":
         return CaptureQwenBackend(root, session_id, model, ffmpeg=ffmpeg)
     raise ValueError(f"unknown capture ASR backend: {name}")

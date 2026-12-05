@@ -139,7 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("asr-session", help="transcribe captured audio into memory.db")
     p.add_argument("session_id")
-    p.add_argument("--backend", choices=("fake", "whisper", "openai", "qwen3"),
+    p.add_argument("--backend", choices=("fake", "whisper", "openai", "gemini", "qwen3"),
                    help="override CORTEX_ASR_BACKEND (local model: whisper; no configuration: fake)")
     p.add_argument("--model", default=None, help="local model path or ASR server model name")
     p.add_argument("--endpoint", default=None, help="OpenAI-compatible ASR base URL")
