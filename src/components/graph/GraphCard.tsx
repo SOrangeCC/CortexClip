@@ -2,7 +2,7 @@
  * MIT License, Copyright (c) adamgiebl (Adam Giebl)
  * From Uiverse.io by pharmacist-sabot - https://uiverse.io/pharmacist-sabot/funny-gecko-48
  * MIT License, Copyright (c) pharmacist-sabot (Suradet P150) */
-import { ArrowRight, FileText, Star, X } from 'lucide-react'
+import { ArrowRight, FileText, Route, Star, X } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import { APP_COLOR, KIND_LABEL, eventToneName } from '../../lib/theme'
 import { pct } from '../../lib/time'
@@ -15,9 +15,11 @@ export interface GraphCardProps {
   orbit?: Orbit
   onJump: (id: number) => void
   onClose: () => void
+  onReplay?: () => void
+  replayLabel?: string
 }
 
-export function GraphCard({ event, orbit, onJump, onClose }: GraphCardProps) {
+export function GraphCard({ event, orbit, onJump, onClose, onReplay, replayLabel }: GraphCardProps) {
   const kind = KIND_LABEL[event.kind]
   return (
     <section className="cc-sky-card" aria-label={`${kind}记忆卡`}>
@@ -42,6 +44,9 @@ export function GraphCard({ event, orbit, onJump, onClose }: GraphCardProps) {
             {event.keywords.slice(0, 5).map(keyword => <span key={keyword}>{keyword}</span>)}
           </div>
         </div>
+        {onReplay && <button type="button" className="cc-node-replay-start" onClick={onReplay}>
+          <Route size={15} aria-hidden="true" />{replayLabel ?? '回放这条排查过程'}
+        </button>}
         <footer className="cc-node-card-footer">
           <div><span>{eventToneName(event)}</span><strong>强度 {pct(event.memory_strength)}</strong></div>
           <button type="button" className="cc-node-card-jump" onClick={() => onJump(event.event_id)}>

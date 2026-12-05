@@ -67,7 +67,7 @@ export function useAtlasFullscreen() {
     exitButton?.focus({ preventScroll: true })
 
     function escape(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.preventDefault()
         e.stopPropagation()
         close()
@@ -79,10 +79,10 @@ export function useAtlasFullscreen() {
       e.preventDefault()
       close()
     }
-    document.addEventListener('keydown', escape, true)
+    document.addEventListener('keydown', escape)
     hostDialog?.addEventListener('cancel', cancel)
     return () => {
-      document.removeEventListener('keydown', escape, true)
+      document.removeEventListener('keydown', escape)
       hostDialog?.removeEventListener('cancel', cancel)
       background.forEach(el => { el.inert = false })
       if (entryButton.current?.isConnected) entryButton.current.focus({ preventScroll: true })

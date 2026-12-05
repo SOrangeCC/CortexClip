@@ -314,6 +314,8 @@ input[type='range'] {
 .cc-sky-viewport svg g[clip-path] { cursor: grab; touch-action: none }
 .cc-sky-viewport svg g[clip-path]:active { cursor: grabbing }
 .cc-memory-star { cursor: pointer; outline: none; transition: opacity .22s }
+.cc-relation-line { cursor: pointer }
+.cc-sky-panel line.cc-relation-line:focus-visible { outline: none; stroke: #b9a6f4; stroke-width: 5px; stroke-opacity: .65 }
 .cc-stellar-halo { animation: cc-starlight 4.7s ease-in-out infinite }
 @keyframes cc-starlight { 0%, 100% { opacity: .63 } 50% { opacity: .98 } }
 .cc-sky-label { fill: #f3ead5; stroke: #0d1320; stroke-width: 3; paint-order: stroke fill; stroke-linejoin: round }
@@ -322,6 +324,14 @@ input[type='range'] {
 .cc-sky-key { gap: 15px }
 .cc-sky-key i { width: 18px; border-top: 1px solid #edd191 }
 .cc-sky-key span:nth-child(2) i { border-top: 1px dashed #c1b5f3 }
+.cc-semantic-scale { pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; width: fit-content; padding: 2px; border-radius: 7px; background: #111622e8; border: 1px solid #9e98c237; color: #abaec2; font-size: 11px; line-height: 1.35 }
+.cc-semantic-scale button { padding: 5px 9px; border-radius: 4px }
+.cc-semantic-scale button[aria-pressed="true"] { color: #ece3ff; background: #514269 }
+.cc-semantic-scale button:hover { color: white; background: #373246 }
+.cc-semantic-scale > span { margin: 0 5px; color: #d9cfeb }
+.cc-sky-viewport > .cc-semantic-scale, .cc-orbit-scene > .cc-semantic-scale { position: absolute; left: 12px; top: 4px; z-index: 1 }
+.cc-orbit-scene > .cc-semantic-scale { left: var(--atlas-gutter); top: max(80px, calc(env(safe-area-inset-top) + 72px)) }
+.cc-sky-label-detail { fill: #c7d5e9; font-weight: 400 }
 .cc-edge-hint { position: absolute; pointer-events: none; bottom: 6px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: #0b101cf0; border: 1px solid #c8b48255; border-radius: 6px; color: #f1e0b6; padding: 4px 9px; font-size: 11px }
 
 html:has(.cc-sky-panel[data-expanded="true"]),

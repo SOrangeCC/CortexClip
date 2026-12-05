@@ -1,0 +1,51 @@
+.cc-relation-header { gap: 7px }
+.cc-relation-header small {
+  margin-left: auto; padding-left: 3px; color: #c1b5da;
+  font-family: inherit; font-size: 10px; font-weight: 500; line-height: 1.3;
+}
+.cc-relation-body {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px 12px 12px; scrollbar-width: thin;
+}
+.cc-relation-questions { display: flex; flex-wrap: wrap; gap: 4px }
+.cc-relation-questions button {
+  padding: 4px 7px; min-height: 27px; background: #a38cda0c;
+  border: 1px solid #9c86bf44; border-radius: 6px;
+  color: #c3bdd7; font-size: 11px; line-height: 1.25;
+}
+.cc-relation-questions button[aria-pressed="true"] {
+  border-color: #a68ce486; background: #8564c83d; color: #f1eaff;
+}
+.cc-relation-answer {
+  margin-top: 9px; color: #e4e4f4; font-size: 12px; line-height: 1.65;
+  white-space: pre-line; overflow-wrap: anywhere;
+}
+.cc-relation-terms { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 5px; margin-top: 8px }
+.cc-relation-terms span { color: #c3b3de; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere }
+.cc-relation-terms span:first-child { color: #a0a0bc }
+.cc-relation-terms span + span { padding: 1px 5px; background: #bdb5ff16; border-radius: 4px }
+.cc-relation-sources { flex: none; padding: 3px 9px; border-top: 1px solid #aaa2dd30; background: #ffffff03 }
+.cc-relation-sources button {
+  position: relative; display: grid; grid-template-columns: 7px auto minmax(0, 1fr) 14px;
+  align-items: center; gap: 7px; width: 100%; min-height: 27px; padding: 4px;
+  border-radius: 4px; color: #d0cee0; text-align: left;
+}
+.cc-relation-sources i {
+  width: 6px; height: 6px; border-radius: 50%; background: #d0b3ff;
+  box-shadow: 0 0 5px #c79fff66;
+}
+.cc-relation-sources button:first-child::after {
+  content: ''; position: absolute; top: calc(50% + 5px); left: 6.5px;
+  height: calc(100% - 10px); width: 1px; background: #9c91c466; pointer-events: none;
+}
+.cc-relation-sources button + button i { background: #83e6eb }
+.cc-relation-sources time { color: #c6bed7; font: 10px/1.3 Consolas, monospace }
+.cc-relation-sources span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px }
+.cc-relation-sources svg { color: #ac9fcb }
+.cc-relation-card button:focus-visible { outline: 2px solid #8df3f0; outline-offset: -2px }
+@media (hover: hover) {
+  .cc-relation-questions button:hover, .cc-relation-sources button:hover { color: #fff; background: #ab93e52a }
+}
+@media (pointer: coarse) {
+  .cc-relation-questions button, .cc-relation-sources button { min-height: 32px }
+}

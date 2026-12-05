@@ -4,6 +4,7 @@ interface Star {
   y: number
   radius: number
   text: string
+  detail?: string
   priority: number
 }
 
@@ -43,18 +44,19 @@ export function placeStarLabels(stars: Star[], size: number, bounds: Bounds) {
   const center = (bounds.right + bounds.left) / 2
   for (const star of ordered) {
     if (star.x < bounds.left || star.x > bounds.right || star.y < bounds.top || star.y > bounds.bottom) continue
-    const width = labelWidth(star.text, size)
+    const width = Math.max(labelWidth(star.text, size), star.detail ? labelWidth(star.detail, size - 1) : 0)
+    const extraHeight = star.detail ? size + 3 : 0
     const gap = star.radius + 4
     const right = star.x + gap, left = star.x - gap - width
     const near = star.x < center ? right : left, far = near === left ? right : left
-    const above = star.y - 5, below = star.y + size + 4
+    const above = star.y - 5 - extraHeight, below = star.y + size + 4
     const choices = [
       { x: near, y: above }, { x: near, y: below }, { x: far, y: above }, { x: far, y: below },
-      { x: star.x - width / 2, y: star.y - gap }, { x: star.x - width / 2, y: star.y + gap + size },
+      { x: star.x - width / 2, y: star.y - gap - extraHeight }, { x: star.x - width / 2, y: star.y + gap + size },
     ]
     let best: { point: Label; box: Box; hits: number } | undefined
     for (const point of choices) {
-      const box = { left: point.x - 3, top: point.y - size - 3, right: point.x + width + 3, bottom: point.y + 4 }
+      const box = { left: point.x - 3, top: point.y - size - 3, right: point.x + width + 3, bottom: point.y + extraHeight + 4 }
       if (box.left < bounds.left || box.right > bounds.right || box.top < bounds.top || box.bottom > bounds.bottom) continue
       if (bounds.disc) {
         const { x, y, radius } = bounds.disc

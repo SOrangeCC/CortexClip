@@ -172,7 +172,7 @@ export default function App() {
           ) : (
             <section className="cc-graph glass min-h-0 flex-1 rounded-[20px]">
               <MemoryGraph key={mock ? 'mock' : ev.sessionId ?? 'live'} events={ev.events} context={context}
-                selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
+                selectedId={graphSel} onSelect={setGraphSel} onReplayStation={ev.setSelectedId} onJump={goTimeline} />
             </section>
           )}
         </main>

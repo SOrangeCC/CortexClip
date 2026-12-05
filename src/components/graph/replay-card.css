@@ -1,0 +1,49 @@
+.cc-path-replay { --cc-replay-accent: #cbb4ff }
+.cc-replay-body { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 10px 12px 3px }
+.cc-replay-caption { margin-bottom: 8px }
+.cc-replay-caption p { color: #a9a6c3; font-size: 10px; font-variant-numeric: tabular-nums; line-height: 1.5 }
+.cc-replay-caption p span { padding: 0 2px }
+.cc-replay-caption h3 { color: #f4f0ff; font-size: 15px; line-height: 1.35; font-weight: 650 }
+.cc-replay-frame {
+  width: min(100%, max(144px, calc((var(--cc-callout-height) - 146px) * 16 / 9)));
+  margin-inline: auto; aspect-ratio: 16 / 9; border-radius: 7px; border: 1px solid #a99fc138;
+}
+.cc-replay-frame img { object-fit: contain }
+.cc-replay-details { color: #c1c5da; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere }
+.cc-replay-details h4 { color: #eee9fa; font-weight: 600 }
+.cc-replay-details > p { margin-top: 4px }
+.cc-replay-details ul { display: grid; gap: 4px; margin-top: 9px }
+.cc-replay-details li { display: flex; align-items: baseline; gap: 7px }
+.cc-replay-details li time { flex: none; color: var(--cc-replay-accent); font: 10px Consolas, monospace }
+.cc-replay-jump { display: inline-flex; align-items: center; gap: 5px; padding: 6px 0; color: var(--cc-node-cyan); font-size: 11px }
+.cc-replay-footer {
+  flex: none; display: flex; align-items: center; gap: 8px; min-height: 38px;
+  padding: 0 9px; border-top: 1px solid #aaa2dd30;
+}
+.cc-replay-timeline { flex: 1; position: relative; min-width: 0; margin: 0 5px; height: 26px }
+.cc-replay-time-range {
+  position: absolute; inset: auto 0 0; display: flex; justify-content: space-between;
+  pointer-events: none; color: #b4adc7; font: 9px/1.3 Consolas, monospace;
+}
+.cc-replay-track { position: absolute; inset: 7px 0 auto; height: 2px; border-radius: 2px; background: #827e9959 }
+.cc-replay-progress { height: 100%; background: linear-gradient(90deg,#a484f4,#00ddeb); transition: width .35s ease }
+.cc-replay-cursor {
+  position: absolute; top: 50%; width: 2px; height: 13px; border-radius: 2px; background: #81f9fa;
+  box-shadow: 0 0 7px #00ddeb; transform: translate(-50%,-50%); transition: left .35s ease;
+}
+.cc-replay-track button {
+  position: absolute; top: 50%; width: 16px; height: 22px; transform: translate(-50%,-50%);
+  display: grid; place-items: center; border-radius: 4px;
+}
+.cc-replay-track button::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #c2acd9; border: 1px solid #18132d }
+.cc-replay-track button[aria-current]::before { width: 8px; height: 8px; background: #a0fdff; border-color: #508388 }
+.cc-replay-controls { flex: none; display: flex; align-items: center; gap: 2px }
+.cc-replay-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 29px; height: 27px; border-radius: 5px; color: #ddd4ef }
+.cc-replay-controls .cc-replay-play { min-width: 36px; color: #e8ddff; background: #5b468a61; border: 1px solid #ad8fe34f }
+.cc-replay-controls .cc-replay-expand { padding: 0 3px; font-size: 11px }
+.cc-replay-controls button:hover:enabled, .cc-replay-jump:hover { color: white; background: #c1abe324 }
+.cc-replay-controls button:disabled { opacity: .32 }
+.cc-path-replay :focus-visible { outline: 2px solid #8df3f0; outline-offset: 1px }
+@media (prefers-reduced-motion: reduce) {
+  .cc-replay-progress, .cc-replay-cursor { transition: none }
+}
