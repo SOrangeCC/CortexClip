@@ -482,6 +482,7 @@ def create_app(root: Path | None = None) -> FastAPI:
                     actual, body.duration, body.interval,
                     exclude_processes=tuple(body.exclude_processes),
                     exclude_window_titles=tuple(body.exclude_window_titles),
+                    enable_asr=body.enable_asr,
                 )
             except RuntimeError as exc:
                 raise HTTPException(409, str(exc)) from exc

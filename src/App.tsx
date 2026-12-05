@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Mic } from 'lucide-react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { decayStepToForgetPos } from './lib/forgetting'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
@@ -203,6 +204,18 @@ export default function App() {
               </select>
               <button type="button" className="btn" disabled={ev.loading || ev.modeLocked} onClick={() => void ev.reload()}>
                 刷新
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={ev.enableAsr}
+                disabled={ev.loading || ev.modeLocked}
+                onClick={() => ev.setEnableAsr((v) => !v)}
+                title="语音转写默认关闭以加快停止录制后的索引速度；需要逐句字幕时可开启（复用云端 Gemini 配置）"
+                className={`btn disabled:opacity-60 ${ev.enableAsr ? 'btn-tint-purple' : ''}`}
+              >
+                <Mic size={13} strokeWidth={1.8} />
+                {ev.enableAsr ? '语音转写 开' : '语音转写 关'}
               </button>
               {ev.loadError && <span role="alert" className="text-coral">{ev.loadError}</span>}
             </div>

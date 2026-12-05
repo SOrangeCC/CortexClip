@@ -264,18 +264,28 @@ input[type='range'] {
   accent-color: rgb(var(--blue));
 }
 
-.cc-toolbar { min-height: 58px; padding: 8px 14px; background: #0b101a }
+.cc-toolbar { min-height: 58px; padding: 8px 14px }
+.dark .cc-toolbar { background: #0b101a }
 .cc-toolbar button { white-space: nowrap }
 .cc-main { padding: 14px; overflow-y: auto; scrollbar-width: thin }
-.cc-case { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; flex: none; position: relative; overflow: hidden; isolation: isolate; border: 1px solid #49424a; border-radius: 14px; padding: 5px 12px; background: #24272b }
-.cc-case::before { content: ''; position: absolute; z-index: 1; inset: 0; pointer-events: none; background: linear-gradient(90deg, #151820fa 0%, #151820e8 29%, #171b2282 69%, #16202736) }
+.cc-case { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; flex: none; position: relative; overflow: hidden; isolation: isolate; border: 1px solid rgba(60, 60, 67, 0.14); border-radius: 14px; padding: 5px 12px; background: var(--mat) }
+.cc-case::before { content: ''; position: absolute; z-index: 1; inset: 0; pointer-events: none; background: linear-gradient(90deg, rgba(175, 82, 222, 0.08) 0%, rgba(0, 122, 255, 0.04) 45%, transparent 100%) }
 .cc-case-copy, .cc-case-actions { position: relative; z-index: 2 }
-.cc-case h2 { color: #faf6ed; font-size: 13px; font-weight: 600; line-height: 1.3 }
+.cc-case h2 { color: rgb(var(--label)); font-size: 13px; font-weight: 600; line-height: 1.3 }
 .cc-case-actions { display: flex; flex-wrap: wrap; gap: 8px }
-.cc-case-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid #ffffff30; border-radius: 7px; background: #151922dc; color: #dddce3; font-size: 11px }
-.cc-case-actions button:nth-child(2) { background: #d5c2fb; color: #251638; border-color: transparent; font-weight: 600 }
-.cc-case-actions button:hover { filter: brightness(1.18); border-color: #cab4e7 }
-.cc-recall-pane { width: 27.85%; min-width: 306px; padding: 14px; border-left: 1px solid #ffffff13; background: #0b101bf0; overflow-y: auto; scrollbar-width: thin }
+.cc-case-actions button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid rgba(60, 60, 67, 0.16); border-radius: 7px; background: var(--fill); color: rgb(var(--label)); font-size: 11px }
+.cc-case-actions button:nth-child(2) { background: rgb(var(--purple)); color: #ffffff; border-color: transparent; font-weight: 600 }
+.cc-case-actions button:hover { background: var(--fill-strong); border-color: rgba(175, 82, 222, 0.45) }
+.cc-case-actions button:nth-child(2):hover { background: rgb(var(--purple) / 0.88); border-color: transparent }
+.dark .cc-case { border-color: #49424a; background: #24272b }
+.dark .cc-case::before { background: linear-gradient(90deg, #151820fa 0%, #151820e8 29%, #171b2282 69%, #16202736) }
+.dark .cc-case h2 { color: #faf6ed }
+.dark .cc-case-actions button { border-color: #ffffff30; background: #151922dc; color: #dddce3 }
+.dark .cc-case-actions button:nth-child(2) { background: #d5c2fb; color: #251638; border-color: transparent }
+.dark .cc-case-actions button:hover { background: #151922dc; filter: brightness(1.18); border-color: #cab4e7 }
+.dark .cc-case-actions button:nth-child(2):hover { background: #d5c2fb; border-color: transparent }
+.cc-recall-pane { width: 27.85%; min-width: 306px; padding: 14px; border-left: 1px solid var(--sep); background: var(--bar); overflow-y: auto; scrollbar-width: thin }
+.dark .cc-recall-pane { border-left-color: #ffffff13; background: #0b101bf0 }
 .cc-chat-log { min-height: 88px }
 .cc-composer { flex: none; margin-top: 2px }
 .cc-detail { min-height: 215px }
@@ -283,7 +293,8 @@ input[type='range'] {
 .cc-forget { box-shadow: none }
 .cc-forget > div:last-child { margin-top: 3px }
 .cc-forget > div:nth-child(2) { margin-top: 4px }
-.cc-timeline-head p { color: #98a5b6 }
+.cc-timeline-head p { color: rgb(var(--label-c) / 0.6) }
+.dark .cc-timeline-head p { color: #98a5b6 }
 .cc-sky-panel {
   height: 100%; min-height: 0; display: flex; flex-direction: column;
   overflow: hidden; border-radius: inherit;
@@ -380,7 +391,8 @@ body:has(.cc-sky-panel[data-expanded="true"]) { overflow: hidden; overscroll-beh
   .cc-stellar-halo { animation: none }
   .cc-memory-star { transition: none }
 }
-.cc-wave-label { fill: #a5b2ca; font-size: 10px }
+.cc-wave-label { fill: rgb(var(--label-c) / 0.68); font-size: 10px }
+.dark .cc-wave-label { fill: #a5b2ca }
 .cc-wave-tick { font: 10px "Cascadia Mono", Consolas, monospace }
 .cc-wave-event { cursor: pointer; outline: none }
 .cc-wave-event:focus-visible > rect { stroke: #aaa3f6; stroke-width: 1; stroke-dasharray: 2 4 }
@@ -394,7 +406,8 @@ body:has(.cc-sky-panel[data-expanded="true"]) { overflow: hidden; overscroll-beh
 @media (prefers-reduced-motion: reduce) {
   .cc-wave-halo, .cc-wave-sheen { animation: none }
 }
-.cc-workspace :focus-visible, .cc-toolbar :focus-visible { outline: 2px solid #bb9aeb; outline-offset: 2px }
+.cc-workspace :focus-visible, .cc-toolbar :focus-visible { outline: 2px solid rgb(var(--blue)); outline-offset: 2px }
+.dark .cc-workspace :focus-visible, .dark .cc-toolbar :focus-visible { outline-color: #bb9aeb }
 
 @media (min-width: 1051px) {
   .cc-workspace { display: grid; grid-template-columns: minmax(0, 72.15fr) minmax(306px, 27.85fr); grid-template-rows: minmax(0,1fr) }
@@ -414,7 +427,8 @@ body:has(.cc-sky-panel[data-expanded="true"]) { overflow: hidden; overscroll-beh
   .cc-timeline { flex: none; min-height: 300px }
   .cc-wave-plot { flex: none; height: 175px }
   .cc-graph { flex: none; height: clamp(350px, 64vh, 650px) }
-  .cc-recall-pane { width: 100%; min-width: 0; min-height: 500px; padding: 12px; border: 0; border-top: 1px solid #ffffff18; overflow: visible }
+  .cc-recall-pane { width: 100%; min-width: 0; min-height: 500px; padding: 12px; border: 0; border-top: 1px solid var(--sep); overflow: visible }
+  .dark .cc-recall-pane { border-top-color: #ffffff18 }
   .cc-recall-pane .cc-chat-log { flex: auto; max-height: 430px; min-height: 95px }
 }
 @media (max-width: 620px) {

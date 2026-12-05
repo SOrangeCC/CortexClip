@@ -136,8 +136,8 @@ export const api = {
     () => mockBackend.hint(eventId),
   ),
 
-  startRecord: (sessionId: string, interval: number, exclusions: CaptureExclusions) =>
-    sessionHttp<RecordStatus>(sessionId, '/record/start', post({ duration: null, interval, ...exclusions })),
+  startRecord: (sessionId: string, interval: number, exclusions: CaptureExclusions, enableAsr = false) =>
+    sessionHttp<RecordStatus>(sessionId, '/record/start', post({ duration: null, interval, ...exclusions, enable_asr: enableAsr })),
   stopRecord: (sessionId: string) =>
     sessionHttp<RecordStatus>(sessionId, '/record/stop', { method: 'POST' }),
   recordStatus: (sessionId: string) => sessionHttp<RecordStatus>(sessionId, '/record/status'),
