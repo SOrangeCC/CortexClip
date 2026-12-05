@@ -136,7 +136,7 @@ def build_segment_args(
     if float(segment_seconds) <= 0:
         raise ValueError("segment_seconds must be greater than zero")
     args = [
-        str(ffmpeg), "-y", "-nostdin", "-hide_banner", "-loglevel", "warning",
+        str(ffmpeg), "-y", "-hide_banner", "-loglevel", "warning",
         "-f", spec.input_format,
         "-i", f"audio={spec.device}",
         "-t", _seconds(segment_seconds),
@@ -368,7 +368,7 @@ class AudioRecorder:
             with log_path.open("ab") as log:
                 process = self._spawn(
                     args,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=log,
                 )
@@ -379,6 +379,8 @@ class AudioRecorder:
                 finally:
                     with self._lock:
                         self._process = None
+                        if getattr(process, "stdin", None):
+                            process.stdin.close()
         except OSError as exc:
             error = f"could not start FFmpeg: {exc}"
 
@@ -486,9 +488,17 @@ class AudioRecorder:
             process = self._process
         if process is not None:
             try:
+                if process.stdin is None:
+                    process.terminate()
+                else:
+                    process.stdin.write(b"q\n")
+                    process.stdin.flush()
+                process.wait(timeout=min(self.stop_timeout, 2.0))
+            except (AttributeError, subprocess.TimeoutExpired):
                 process.terminate()
             except OSError:
-                pass
+                if process.poll() is None:
+                    process.terminate()
         with self._lock:
             thread = self._thread
         if thread is not None:

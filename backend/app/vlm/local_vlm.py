@@ -747,6 +747,19 @@ class OpenAICompatVLMBackend:
             raise VLMUnavailable(f"cannot read keyframe {frame_path}: {exc}") from exc
         if not data:
             raise VLMUnavailable(f"keyframe is empty: {frame_path}")
+        # Fit desktop screenshots into small inference servers' context windows.
+        # Pillow is part of the capture extra and optional for existing callers.
+        try:
+            from io import BytesIO
+            from PIL import Image
+            with Image.open(BytesIO(data)) as frame:
+                if max(frame.size) > 768:
+                    frame.thumbnail((768, 768))
+                    buffer = BytesIO()
+                    frame.convert("RGB").save(buffer, format="JPEG", quality=85)
+                    data, mime = buffer.getvalue(), "image/jpeg"
+        except (ImportError, OSError):
+            pass
         encoded = base64.b64encode(data).decode("ascii")
         return f"data:{mime};base64,{encoded}"
 
@@ -780,6 +793,8 @@ class OpenAICompatVLMBackend:
             "temperature": 0.1,
             "max_tokens": self.max_tokens,
         }
+        if urllib.parse.urlparse(self.endpoint).port == 11434:
+            payload["reasoning_effort"] = "none"
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"

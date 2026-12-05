@@ -1,0 +1,170 @@
+import json
+import sqlite3
+import time
+from contextlib import closing
+from types import SimpleNamespace
+from zipfile import ZipFile
+
+import pytest
+
+pytest.importorskip("fastapi")
+pytest.importorskip("uvicorn")
+
+from app.api import jobs
+from app.api.server import create_app
+from app.asr.backend import FakeASRBackend
+from app.asr.capture_asr import run_asr_for_capture
+from app.capture.session_store import TimelineStore
+from app.vlm.indexer import index_session
+from app.vlm.local_vlm import MockVLMBackend
+
+from test_capture_asr import _write_wav
+
+ORIGIN = 1_796_440_000_000
+PREFIX = "/api/sessions"
+
+
+@pytest.fixture
+def client(tmp_path):
+    # Public ASGI surface, stdlib HTTP, no outbound access or real model.
+    import threading
+    import urllib.error
+    import urllib.request
+
+    import uvicorn
+
+    app = create_app(tmp_path)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 4
+    try:
+        while not server.started and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server.started
+        port = server.servers[0].sockets[0].getsockname()[1]
+
+        def call(method, path, body=None, headers=None):
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
+                                             data=None if body is None else json.dumps(body).encode(),
+                                             headers={"Content-Type": "application/json", **(headers or {})})
+            try:
+                response = urllib.request.urlopen(request, timeout=3)
+            except urllib.error.HTTPError as exc:
+                response = exc
+            with response:
+                data = response.read()
+                if response.headers.get_content_type() == "application/json":
+                    data = json.loads(data)
+                return response.status, response.headers, data
+
+        yield call
+    finally:
+        server.should_exit = True
+        thread.join(4)
+        assert not thread.is_alive()
+
+
+def _seed(root):
+    directory = root / "sessions" / "capture-api-test"
+    (directory / "audio").mkdir(parents=True)
+    (directory / "frames").mkdir()
+    with TimelineStore.open(directory / "memory.db") as store:
+        store.set_meta({"started_at_ms": ORIGIN, "interval_ms": "3000", "segment_ms": "30000"})
+        for number, offset, title in [(1, 0, "GitHub Issue #7 CUDA"),
+                                      (2, 309_000, "CUDA error traceback 待办检查参数")]:
+            frame = f"frames/frame_{number:06d}_{ORIGIN + offset}.jpg"
+            audio = f"audio/seg_{number:06d}_{ORIGIN + offset}.wav"
+            (directory / frame).write_bytes(b"\xff\xd8offline fixture\xff\xd9")
+            _write_wav(directory / audio)
+            store.log_event(timestamp_ms=ORIGIN + offset, frame_path=frame, window_title=title,
+                            audio_segment_path=audio, audio_offset_ms=0, frame_diff_score=0.2)
+        store.log_event(timestamp_ms=ORIGIN + 312_000, is_duplicate=True)
+    run_asr_for_capture(root, directory.name, FakeASRBackend())
+    assert index_session(root, directory.name, MockVLMBackend()).asr_segments_used == 2
+    return directory
+
+
+def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
+    from app.api import memory_pack
+    monkeypatch.setattr(memory_pack, "_clips", lambda *args: ([], "stub FFmpeg"))
+    directory = _seed(tmp_path)
+    route = f"{PREFIX}/demo-session-001"
+    status, headers, events = client("GET", route + "/timeline")
+    assert status == 200
+    assert headers["X-Cortex-Session"] == directory.name
+    old, recent = events
+    assert set(recent) == {"event_id", "time", "app", "window_title", "kind", "summary",
+                          "keywords", "salience_score", "memory_strength", "base_strength",
+                          "is_starred", "duration", "frame_path", "asr", "breakdown", "category"}
+    assert recent["asr"][0]["t"] == recent["time"]
+    _, browser_headers, browser_events = client("GET", route + "/timeline",
+                                              headers={"Origin": "http://127.0.0.1:5173"})
+    assert browser_headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:5173"
+    assert browser_events[1]["asr"][0]["t"] == 0
+    assert recent["salience_score"] >= 0.85 and old["duration"] == 120
+    assert client("GET", PREFIX)[2][0]["events"] == 3
+    frame_route = "/api/" + recent["frame_path"].split("/api/", 1)[1]
+    assert client("GET", frame_route)[1].get_content_type() == "image/jpeg"
+    assert client("GET", route + "/frames/memory.db")[0] == 404
+    assert client("POST", route + "/recall", {"query": "CUDA error"})[2]["hits"][0]["event_id"] == 2
+    assert {node["id"] for node in client("GET", route + "/graph")[2]["nodes"]} == {1, 2}
+    stats = client("POST", route + "/consolidate", {})[2]["compression_stats"]
+    assert stats == {"raw_frames": 3, "memories": 2, "ratio": 2 / 3}
+    assert client("GET", route + "/proactive-hint?current_event_id=2")[0] == 200
+
+    star = route + "/events/2/star"
+    assert client("POST", star, {"starred": True})[2]["memory_strength"] == 1
+    with closing(sqlite3.connect(directory / "memory.db")) as db:
+        assert db.execute("SELECT is_starred FROM memory_state").fetchone() == (1,)
+    assert client("POST", star, {"starred": False})[2]["memory_strength"] == recent["base_strength"]
+    assert client("POST", star, {"starred": True})[0] == 200
+
+    assert client("GET", route + "/export")[0] == 202
+    exported = _wait(client, route + "/export/status", "ready")
+    with ZipFile(exported["path"]) as archive:
+        assert {"manifest.json", "timeline.json"} <= set(archive.namelist())
+    status, _, deleted = client("DELETE", route + "/recent?minutes=5")
+    assert status == 200
+    assert deleted["deleted_event_ids"] == [2, 3]
+    assert deleted["deleted_asr_segments"] == 1
+    assert client("GET", frame_route)[0] == 404
+    assert len(list((directory / "frames").glob("*.jpg"))) == 1
+    assert len(list((directory / "audio").glob("*.wav"))) == 1
+    assert not (tmp_path / "processed" / directory.name / "memory-pack.zip").exists()
+    with closing(sqlite3.connect(directory / "memory.db")) as db:
+        assert db.execute("SELECT event_id FROM episodic_index").fetchall() == [(1,)]
+        assert db.execute("SELECT COUNT(*) FROM memory_state").fetchone() == (0,)
+    assert client("DELETE", route + "/recent", {"since_ms": 309_000})[2]["deleted_events"] == 0
+
+
+def _wait(client, path, state):
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        result = client("GET", path)[2]
+        if result["state"] == state:
+            return result
+        assert result["state"] != "failed", result
+        time.sleep(0.025)
+    pytest.fail(f"Timed out waiting for {state}: {result}")
+
+
+def test_recording_start_is_nonblocking_and_stop_is_cooperative(tmp_path, client, monkeypatch):
+    monkeypatch.delenv("CORTEX_VLM_ENDPOINT", raising=False)
+    monkeypatch.setenv("CORTEX_VLM_BACKEND", "mock")
+    monkeypatch.setenv("CORTEX_ASR_BACKEND", "fake")
+
+    def capture(root, session_id, *, duration, interval, stop_event, **options):
+        assert duration is None
+        assert interval == 0.25
+        assert stop_event.wait(2)
+        _seed(root)
+        assert session_id == "capture-api-test"
+        return SimpleNamespace(to_dict=lambda: {"events": 3})
+
+    monkeypatch.setattr(jobs, "run_capture", capture)
+    route = f"{PREFIX}/capture-api-test/record"
+    assert client("POST", route + "/start", {"duration": None, "interval": 0.25})[2]["state"] == "recording"
+    assert client("GET", route + "/status")[2]["state"] == "recording"
+    assert client("POST", route + "/stop")[2]["state"] == "stopping"
+    assert _wait(client, route + "/status", "stopped")["capture"]["events"] == 3

@@ -415,7 +415,7 @@ class ScreenSampler:
             sink(self.capture())
             ticks += 1
             deadline = started + ticks * self.interval_seconds
-            delay = deadline - self._monotonic()
+            delay = min(deadline, started + duration) - self._monotonic()
             if delay > 0:
                 if stop_event is not None:
                     if stop_event.wait(delay):

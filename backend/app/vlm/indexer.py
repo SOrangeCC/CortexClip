@@ -18,8 +18,8 @@ offset into it (``audio_offset_ms``).  The canonical ``asr_segments`` shape is::
 
     audio_segment_path TEXT, begin_ms INTEGER, end_ms INTEGER, text TEXT
 
-so the transcript for a keyframe is the text of the segments in the same chunk
-that overlap a small window around its offset.  A simpler table with
+where begin_ms/end_ms share the timeline's millisecond clock. The keyframe
+uses segments from the same chunk within a small time window. A simpler table with
 ``start_ms``/``end_ms`` (absolute session-timeline milliseconds) is also
 understood, as is a table that only has a path and text.  The table is optional:
 if no ASR is available, ``--skip-asr`` (or simply an absent table) leaves the
@@ -29,6 +29,7 @@ transcript empty and the VLM still describes the frame.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -49,11 +50,19 @@ EPISODIC_INDEX_TABLE = "episodic_index"
 ASR_SEGMENTS_TABLE = "asr_segments"
 TIMELINE_TABLE = "timeline_events"
 
-#: How far around a keyframe's audio offset to look for speech, by default.
+#: How far around a keyframe to look for speech, by default.
 DEFAULT_ASR_LOOKBACK_MS = 5_000
 DEFAULT_ASR_LOOKAHEAD_MS = 5_000
 
 _INVALID_SESSION_CHARS = set('\\/:*?"<>|')
+
+SALIENCE_FLOOR = 0.15
+SALIENCE_WEIGHTS = (
+    (re.compile(r"\b(?:traceback|error|oom|cuda)\b|报错|失败|异常", re.I), 0.88),
+    (re.compile(r"\b(?:def|pip|successfully|passed|git|npm)\b|参数", re.I), 0.62),
+    (re.compile(r"\bdocs\b|如何|文档|搜索|论文", re.I), 0.50),
+    (re.compile(r"\bbilibili\b|B站|音乐|视频", re.I), 0.35),
+)
 
 _EPISODIC_SCHEMA = """
 CREATE TABLE IF NOT EXISTS episodic_index (
@@ -76,6 +85,12 @@ CREATE INDEX IF NOT EXISTS episodic_index_timestamp
     ON episodic_index (timestamp_ms);
 CREATE INDEX IF NOT EXISTS episodic_index_salience
     ON episodic_index (salience_hint DESC);
+
+CREATE TABLE IF NOT EXISTS memory_state (
+    event_id INTEGER PRIMARY KEY,
+    is_starred INTEGER NOT NULL DEFAULT 0 CHECK (is_starred IN (0, 1)),
+    starred_at_ms INTEGER NOT NULL DEFAULT 0
+);
 """
 
 #: Created only when absent, so an existing ASR writer with a slightly different
@@ -101,11 +116,11 @@ INSERT INTO episodic_index (
     event_id, session_id, timestamp_ms, frame_path, window_title,
     frame_diff_score, asr_text, summary, keywords, salience_hint,
     backend, model, indexed_at_ms
-) VALUES (
+) SELECT
     :event_id, :session_id, :timestamp_ms, :frame_path, :window_title,
     :frame_diff_score, :asr_text, :summary, :keywords, :salience_hint,
     :backend, :model, :indexed_at_ms
-)
+WHERE EXISTS (SELECT 1 FROM timeline_events WHERE event_id = :event_id)
 ON CONFLICT(event_id) DO UPDATE SET
     session_id       = excluded.session_id,
     timestamp_ms     = excluded.timestamp_ms,
@@ -218,7 +233,9 @@ class EpisodicIndexStore:
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA busy_timeout=5000")
         connection.executescript(_EPISODIC_SCHEMA)
-        if create_asr_table:
+        if create_asr_table and not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_segments'"
+        ).fetchone():
             connection.executescript(_ASR_SCHEMA)
         return cls(path, connection)
 
@@ -370,139 +387,108 @@ class EpisodicIndexStore:
         except (TypeError, ValueError):
             return None
 
-    def _asr_rows(
-        self,
-        text_col: str,
-        where: str,
-        params: Sequence[Any],
-        order: str,
-        limit: int = 8,
-    ) -> List[str]:
-        sql = (
-            f"SELECT {_quote_identifier(text_col)} FROM {ASR_SEGMENTS_TABLE} "
-            f"WHERE {where} ORDER BY {order} LIMIT ?"
-        )
-        rows = self._conn.execute(sql, [*params, int(limit)]).fetchall()
-        texts: List[str] = []
-        for row in rows:
-            value = row[0]
-            if isinstance(value, str) and value.strip():
-                texts.append(" ".join(value.split()))
-        return texts
+    def purge_revision(self) -> str:
+        if not self._table_exists("capture_meta"):
+            return "0"
+        row = self._conn.execute(
+            "SELECT value FROM capture_meta WHERE key = 'purge_revision'"
+        ).fetchone()
+        return row[0] if row else "0"
 
-    def asr_text_for(
+    def asr_segments_for(
         self,
         event: Keyframe,
         *,
         lookback_ms: int = DEFAULT_ASR_LOOKBACK_MS,
         lookahead_ms: int = DEFAULT_ASR_LOOKAHEAD_MS,
-    ) -> str:
-        """The aligned transcript for one keyframe, or ``""`` when unavailable."""
-        columns = self._table_columns(ASR_SEGMENTS_TABLE)
+        columns: Optional[Sequence[str]] = None,
+        session_start_ms: Optional[int] = None,
+    ) -> List[Tuple[int, str]]:
+        """Return aligned (timeline milliseconds, text) pairs, including legacy ASR."""
+        if columns is None:
+            columns = self._table_columns(ASR_SEGMENTS_TABLE)
+            session_start_ms = self._session_start_ms()
         if not columns:
-            return ""
+            return []
         text_col = _first_column(
             columns, ("text", "transcript", "content", "asr_text"),
         )
         if text_col is None:
-            return ""
+            return []
         path_col = _first_column(
             columns,
             ("audio_segment_path", "segment_path", "audio_path", "chunk_path"),
         )
         begin_col = _first_column(columns, ("begin_ms", "start_ms", "offset_ms"))
         end_col = _first_column(columns, ("end_ms", "finish_ms"))
-        order_col = "segment_id" if "segment_id" in columns else "rowid"
-        order = f"{_quote_identifier(order_col)}, {_quote_identifier(begin_col)}" \
-            if begin_col else _quote_identifier(order_col)
-
-        offset = int(event.audio_offset_ms or 0)
-        if path_col and event.audio_segment_path:
-            quoted_path = _quote_identifier(path_col)
-            if begin_col and end_col:
-                quoted_begin = _quote_identifier(begin_col)
-                quoted_end = _quote_identifier(end_col)
-                texts = self._asr_rows(
-                    text_col,
-                    f"{quoted_path} = ? AND {quoted_end} >= ? AND {quoted_begin} <= ?",
-                    (
-                        str(event.audio_segment_path),
-                        offset - int(lookback_ms),
-                        offset + int(lookahead_ms),
-                    ),
-                    order,
-                )
-                if not texts:
-                    # Nothing overlapped: take the last thing said in the chunk.
-                    texts = self._asr_rows(
-                        text_col,
-                        f"{quoted_path} = ? AND {quoted_begin} <= ?",
-                        (str(event.audio_segment_path), offset + int(lookahead_ms)),
-                        f"{_quote_identifier(begin_col)} DESC",
-                        limit=1,
-                    )
-                if not texts:
-                    texts = self._asr_rows(
-                        text_col,
-                        f"{quoted_path} = ?",
-                        (str(event.audio_segment_path),),
-                        order,
-                        limit=3,
-                    )
+        begin = _quote_identifier(begin_col) if begin_col else "NULL"
+        end = _quote_identifier(end_col) if end_col else "NULL"
+        text = _quote_identifier(text_col)
+        order = begin if begin_col else "rowid"
+        filters = [f"trim({text}) <> ''"]
+        params: list[Any] = []
+        offsets = [0]
+        if path_col:
+            if event.audio_segment_path:
+                filters.append(f"{_quote_identifier(path_col)} = ?")
+                params.append(event.audio_segment_path)
+                if event.audio_offset_ms is not None:
+                    offsets.append(event.timestamp_ms - event.audio_offset_ms)
             else:
-                texts = self._asr_rows(
-                    text_col,
-                    f"{quoted_path} = ?",
-                    (str(event.audio_segment_path),),
-                    order,
-                    limit=5,
-                )
-            if texts:
-                return " ".join(texts)[:4000]
+                filters.append(f"{_quote_identifier(path_col)} IS NULL")
+        if session_start_ms is not None and session_start_ms not in offsets:
+            offsets.insert(1, session_start_ms)
 
-        if begin_col and end_col:
-            quoted_begin = _quote_identifier(begin_col)
-            quoted_end = _quote_identifier(end_col)
-            # Absolute timeline timestamps (capture writes epoch milliseconds).
-            texts = self._asr_rows(
-                text_col,
-                f"{quoted_end} >= ? AND {quoted_begin} <= ?",
-                (
-                    event.timestamp_ms - int(lookback_ms),
-                    event.timestamp_ms + int(lookahead_ms),
-                ),
-                order,
-            )
-            if not texts:
-                # Session-relative timestamps: shift the event onto that clock.
-                session_start = self._session_start_ms()
-                if session_start is not None:
-                    relative = event.timestamp_ms - session_start
-                    texts = self._asr_rows(
-                        text_col,
-                        f"{quoted_end} >= ? AND {quoted_begin} <= ?",
-                        (relative - int(lookback_ms), relative + int(lookahead_ms)),
-                        order,
-                    )
-            if texts:
-                return " ".join(texts)[:4000]
+        select = (f"SELECT {begin}, {text} FROM {ASR_SEGMENTS_TABLE} "
+                  f"WHERE {' AND '.join(filters)}")
+        if not (begin_col and end_col):
+            return [(event.timestamp_ms, " ".join(row[1].split())) for row in
+                    self._conn.execute(f"{select} ORDER BY {order} LIMIT 5", params)]
+        for offset in offsets:
+            center = event.timestamp_ms - offset
+            rows = self._conn.execute(
+                f"{select} AND {end} >= ? AND {begin} <= ? ORDER BY {order} LIMIT 8",
+                [*params, center - lookback_ms, center + lookahead_ms],
+            ).fetchall()
+            if rows:
+                return [(row[0] + offset, " ".join(row[1].split())) for row in rows]
+        if path_col and event.audio_segment_path and event.audio_offset_ms is not None:
+            # Earlier ASR importers wrote chunk-relative times and could omit
+            # speech within the frame window. Preserve their nearby fallback.
+            origin = event.timestamp_ms - event.audio_offset_ms
+            row = self._conn.execute(
+                f"{select} AND {begin} BETWEEN 0 AND ? ORDER BY {order} DESC LIMIT 1",
+                [*params, event.audio_offset_ms + lookahead_ms],
+            ).fetchone()
+            if row and event.timestamp_ms >= 100_000_000_000:
+                return [(row[0] + origin, " ".join(row[1].split()))]
+        return []
 
-        return ""
+    def asr_text_for(self, event: Keyframe, **window: int) -> str:
+        return " ".join(text for _, text in self.asr_segments_for(event, **window))[:4000]
 
     # --- writes --------------------------------------------------------------
 
-    def write_entries(self, entries: Sequence[Mapping[str, Any]]) -> int:
+    def write_entries(
+        self,
+        entries: Sequence[Mapping[str, Any]],
+        *,
+        expected_purge_revision: str | None = None,
+    ) -> int:
         """Upsert a batch of index rows atomically (one transaction)."""
         if not entries:
             return 0
         self._conn.execute("BEGIN IMMEDIATE")
         try:
-            self._conn.executemany(_INDEX_UPSERT, list(entries))
+            if expected_purge_revision is not None and self.purge_revision() != expected_purge_revision:
+                self._conn.rollback()
+                return 0
+            cursor = self._conn.executemany(_INDEX_UPSERT, entries)
             self._conn.execute("COMMIT")
         except BaseException:
             self._conn.execute("ROLLBACK")
             raise
-        return len(entries)
+        return cursor.rowcount
 
     def rows(self, *, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         sql = f"SELECT * FROM {EPISODIC_INDEX_TABLE} ORDER BY timestamp_ms, event_id"
@@ -593,6 +579,7 @@ def index_session(
 
     store = EpisodicIndexStore.open(db_path)
     try:
+        revision = store.purge_revision()
         keyframes = store.pending_keyframes(force=force, limit=limit)
         result.considered = len(keyframes)
         result.skipped = 0 if force else store.count_indexed()
@@ -653,17 +640,27 @@ def index_session(
                 "asr_text": asr_text,
                 "summary": summary.summary,
                 "keywords": json.dumps(summary.keywords, ensure_ascii=False),
-                "salience_hint": float(summary.salience_hint),
+                "salience_hint": weighted_salience(
+                    summary.salience_hint, event.window_title, summary.summary, *summary.keywords,
+                ),
                 "backend": backend_name,
                 "model": backend_model,
                 "indexed_at_ms": indexed_at_ms,
             })
 
-        result.indexed = store.write_entries(entries)
+        result.indexed = store.write_entries(entries, expected_purge_revision=revision)
+        if entries and revision != store.purge_revision():
+            result.warnings.append("Recent data was deleted during indexing; refresh the remaining keyframes.")
         result.remaining = store.count_unindexed_keyframes()
         return result
     finally:
         store.close()
+
+
+def weighted_salience(base: float, *texts: str) -> float:
+    text = " ".join(texts)
+    return max([base, SALIENCE_FLOOR, *(weight for pattern, weight in SALIENCE_WEIGHTS
+                                       if pattern.search(text))])
 
 
 def read_episodic_index(root: Path, session_id: str) -> List[Dict[str, Any]]:
