@@ -13,11 +13,11 @@ export function ModeSwitch({ mock, onChange }: Props) {
     }`
   return (
     <div className="flex items-center rounded-[9px] bg-fill p-[2px]" title="Live 模式请求 http://127.0.0.1:8000">
-      <button onClick={() => onChange(true)} className={tab(mock)}>
+      <button type="button" aria-pressed={mock} onClick={() => onChange(true)} className={tab(mock)}>
         <Cloud size={11} />
         Mock
       </button>
-      <button onClick={() => onChange(false)} className={tab(!mock)}>
+      <button type="button" aria-pressed={!mock} onClick={() => onChange(false)} className={tab(!mock)}>
         <Server size={11} />
         Live
       </button>

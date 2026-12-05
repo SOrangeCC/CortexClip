@@ -31,20 +31,20 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
 
   return (
     <div ref={box} className="relative">
-      <button onClick={() => setOpen((o) => !o)} className="btn">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn">
         <ShieldCheck size={14} strokeWidth={1.8} />
         隐私盾
         <span className="rounded-full bg-fillstrong px-1.5 text-[11px] tabular-nums">{active}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
+        <div className="cc-privacy-menu animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
           <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
           <div className="space-y-0.5">
             {BLACKLIST_APPS.map((a) => {
               const Icon = ICON[a]
               return (
-                <button key={a} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-fill">
+                <button key={a} type="button" role="switch" aria-checked={blacklist[a]} onClick={() => onToggle(a)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-fill">
                   <span className="flex items-center gap-2 text-[12.5px] text-label">
                     <Icon size={14} strokeWidth={1.8} className="text-label2" />
                     {a}

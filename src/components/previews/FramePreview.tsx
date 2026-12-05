@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactElement } from 'react'
+import { apiConfig } from '../../api/client'
 import type { EventKind, MemoryEvent } from '../../types'
 import { Traceback2Preview, EditPreview, ScalePreview } from './CodePreviews'
 import { DocsPreview } from './DocsPreview'
@@ -31,19 +32,21 @@ interface Props {
 
 // 真实 frame_path 图片加载失败时，自动回退到事件专属的高保真 SVG 预览，页面永远没有裂图
 export function FramePreview({ event, className = '' }: Props) {
-  const [broken, setBroken] = useState(!event.frame_path)
+  // The bundled demo includes a vector preview for every sample. Live events can supply an image.
+  const src = apiConfig.MOCK_MODE ? '' : event.frame_path
+  const [broken, setBroken] = useState(!src)
 
   useEffect(() => {
-    setBroken(!event.frame_path)
-  }, [event.frame_path])
+    setBroken(!src)
+  }, [src])
 
   const Fallback = BY_KIND[event.kind]
 
   return (
     <div className={`relative overflow-hidden bg-void ${className}`}>
-      {!broken && (
+      {src && !broken && (
         <img
-          src={event.frame_path}
+          src={src}
           alt={event.window_title}
           className="absolute inset-0 z-10 h-full w-full object-cover"
           onError={() => setBroken(true)}

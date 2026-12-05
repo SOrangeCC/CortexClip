@@ -10,7 +10,7 @@ interface Props {
 export function AttentionBars({ items }: Props) {
   const eased = useEasedList(items.map((i) => i.value), 700)
   return (
-    <div className="rounded-[14px] bg-fill p-3.5">
+    <section className="rounded-[14px] bg-fill p-3.5" aria-label="个人注意力偏好">
       <div className="mb-3 flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
           <TrendingUp size={14} strokeWidth={1.8} className="text-label2" />
@@ -34,6 +34,6 @@ export function AttentionBars({ items }: Props) {
           </div>
         ))}
       </div>
-    </div>
+    </section>
   )
 }

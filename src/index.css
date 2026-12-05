@@ -263,3 +263,64 @@ body {
 input[type='range'] {
   accent-color: rgb(var(--blue));
 }
+
+/* 终端布局：响应式结构来自队友分支，颜色全部走系统语义色 */
+.cc-toolbar { min-height: 56px; padding: 8px 16px }
+.cc-toolbar button { white-space: nowrap }
+.cc-main { padding: 14px; overflow-y: auto; scrollbar-width: thin }
+.cc-case { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; flex: none; border-radius: 16px; padding: 10px 14px }
+.cc-case h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: rgb(var(--label)) }
+.cc-case-actions { display: flex; flex-wrap: wrap; gap: 8px }
+.cc-recall-pane { width: 27.85%; min-width: 306px; padding: 14px; overflow-y: auto; scrollbar-width: thin }
+.cc-chat-log { min-height: 88px }
+.cc-composer { flex: none; margin-top: 2px }
+.cc-detail { min-height: 215px }
+.cc-timeline { min-height: 278px }
+.cc-wave-label { fill: rgb(var(--label) / 0.6); font-size: 10px }
+.cc-wave-tick { font-size: 10px; font-variant-numeric: tabular-nums }
+.cc-wave-event { cursor: pointer; outline: none }
+.cc-wave-event:focus-visible > rect { stroke: rgb(var(--blue)); stroke-width: 1; stroke-dasharray: 2 4 }
+.cc-workspace :focus-visible, .cc-toolbar :focus-visible { outline: 2px solid rgb(var(--blue)); outline-offset: 2px }
+
+/* 活动指示器：12 刻度逐格转动 */
+.cc-spinner { flex: none; animation: cc-spin 1s steps(12) infinite }
+@keyframes cc-spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) {
+  .cc-spinner { animation-duration: 3s }
+}
+
+@media (min-width: 1051px) {
+  .cc-workspace { display: grid; grid-template-columns: minmax(0, 72.15fr) minmax(306px, 27.85fr); grid-template-rows: minmax(0,1fr) }
+  .cc-recall-pane { width: auto; min-width: 0 }
+  .cc-main { display: grid; grid-template-rows: auto minmax(278px, 1fr) minmax(240px, 1fr) }
+  .cc-graph { grid-row: 2 / 4 }
+  .cc-forget { width: min(37%, 400px) }
+}
+@media (max-width: 1050px) {
+  html, body, #root { height: auto; min-height: 100%; overflow: auto }
+  .app-bg.h-screen { min-height: 100vh; height: auto; width: 100%; overflow: clip }
+  .cc-toolbar { flex-wrap: wrap; gap: 9px; padding: 10px 12px }
+  .cc-toolbar nav { margin-left: auto; margin-right: 0 }
+  .cc-toolbar > div:last-child { flex-wrap: wrap; gap: 6px }
+  .cc-workspace { flex-direction: column }
+  .cc-main { padding: 12px; overflow: visible }
+  .cc-timeline { flex: none; min-height: 300px }
+  .cc-wave-plot { flex: none; height: 175px }
+  .cc-graph { flex: none; height: clamp(350px, 64vh, 650px) }
+  .cc-recall-pane { width: 100%; min-width: 0; min-height: 500px; padding: 12px; border-width: 0; border-top-width: 0.5px; overflow: visible }
+  .cc-recall-pane .cc-chat-log { flex: auto; max-height: 430px; min-height: 95px }
+}
+@media (max-width: 620px) {
+  .cc-toolbar { gap: 10px }
+  .cc-toolbar .cc-brand { gap: 6px }
+  .cc-toolbar nav button { padding: 5px 8px; font-size: 11px }
+  .cc-toolbar > div:last-child { width: 100%; justify-content: space-between }
+  .cc-toolbar .btn { padding: 6px 7px; font-size: 11px }
+  .cc-privacy-menu { position: fixed; left: 50%; right: auto; top: auto; transform: translateX(-50%); max-width: calc(100vw - 20px); animation: none }
+  .cc-timeline-head { flex-direction: column; gap: 9px }
+  .cc-forget { width: 100% }
+  .cc-detail > .grid { grid-template-columns: minmax(0, 1fr) }
+  .cc-case { padding: 10px 12px }
+  .cc-case-actions { gap: 6px }
+  .cc-case-actions .btn { padding: 5px 9px; font-size: 12px }
+}

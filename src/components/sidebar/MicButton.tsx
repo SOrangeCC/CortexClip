@@ -47,6 +47,7 @@ export function MicButton({ disabled, onText, onSubmit, onNotice }: Props) {
 
   return (
     <button
+      type="button"
       onPointerDown={begin}
       onPointerUp={end}
       onPointerLeave={end}

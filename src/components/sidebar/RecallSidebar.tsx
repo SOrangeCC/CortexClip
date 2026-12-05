@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BrainCircuit, Send, Trash2 } from 'lucide-react'
+import { BrainCircuit, CornerDownLeft, Trash2 } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import type { AttentionItem } from '../../lib/attention'
 import type { ChatMsg } from '../../state/useRecall'
@@ -7,6 +7,8 @@ import { DEMO_PHRASES } from '../../lib/speech'
 import { AttentionBars } from './AttentionBars'
 import { HitCard } from './HitCard'
 import { MicButton } from './MicButton'
+import { RecallInput } from './RecallInput'
+import { MemoryLoader } from '../MemoryLoader'
 
 interface Props {
   attention: AttentionItem[]
@@ -19,26 +21,14 @@ interface Props {
   onNotice: (msg: string) => void
 }
 
-function Thinking() {
-  return (
-    <div className="flex items-center gap-2 text-[12.5px] text-label2">
-      <span className="flex gap-1">
-        {[0, 1, 2].map((i) => (
-          <i key={i} className="h-1.5 w-1.5 animate-breathe rounded-full bg-label2" style={{ animationDelay: `${i * 0.18}s` }} />
-        ))}
-      </span>
-      神经检索中，激活相关突触…
-    </div>
-  )
-}
-
 export function RecallSidebar({ attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
   const [input, setInput] = useState('')
-  const endRef = useRef<HTMLDivElement>(null)
+  const historyRef = useRef<HTMLDivElement>(null)
   const byId = new Map(events.map((e) => [e.event_id, e]))
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    const history = historyRef.current
+    history?.scrollTo({ top: history.scrollHeight, behavior: 'smooth' })
   }, [messages])
 
   const send = (text: string) => {
@@ -48,20 +38,20 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
   }
 
   return (
-    <aside className="bar flex h-full w-[372px] shrink-0 flex-col gap-3 border-l-[0.5px] border-sep p-3.5">
+    <aside className="cc-recall-pane bar flex min-h-0 shrink-0 flex-col gap-3.5 border-l-[0.5px] border-sep">
       <AttentionBars items={attention} />
 
       <div className="flex items-center justify-between">
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
+        <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
           <BrainCircuit size={14} strokeWidth={1.8} className="text-label2" />
           模糊语义召回
-        </span>
-        <button onClick={onClear} title="清空对话" className="rounded-full p-1.5 text-label2 hover:bg-fill hover:text-label">
+        </h2>
+        <button type="button" onClick={onClear} title="清空对话" aria-label="清空对话" className="rounded-full p-1.5 text-label2 hover:bg-fill hover:text-label">
           <Trash2 size={13} strokeWidth={1.8} />
         </button>
       </div>
 
-      <div className="scroll-thin -mr-1 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+      <div ref={historyRef} className="cc-chat-log scroll-thin -mr-1 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
         {messages.map((m) =>
           m.role === 'user' ? (
             <div key={m.id} className="animate-fadeUp flex justify-end">
@@ -70,7 +60,7 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
           ) : (
             <div key={m.id} className="animate-fadeUp space-y-2">
               <div className="max-w-[94%] rounded-[18px] rounded-bl-[5px] bg-bubble px-3.5 py-2.5">
-                {m.pending ? <Thinking /> : <p className="text-[13px] leading-relaxed text-label">{m.text}</p>}
+                {m.pending ? <MemoryLoader>正在检索相关记忆…</MemoryLoader> : <p className="text-[13px] leading-relaxed text-label">{m.text}</p>}
               </div>
               {m.hits && m.hits.length > 0 && (
                 <div className="space-y-1.5">
@@ -83,12 +73,12 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
             </div>
           ),
         )}
-        <div ref={endRef} />
       </div>
 
       <div className="flex flex-col gap-1.5">
         {DEMO_PHRASES.map((q) => (
-          <button key={q} disabled={busy} onClick={() => send(q)} className="chip w-full justify-start rounded-[12px] px-3 py-1.5 text-left text-[12.5px] disabled:opacity-50">
+          <button key={q} type="button" disabled={busy} onClick={() => send(q)} className="chip w-full justify-start rounded-[12px] px-3 py-1.5 text-left text-[12.5px] disabled:opacity-50">
+            <CornerDownLeft size={12} className="shrink-0 text-label2" />
             {q}
           </button>
         ))}
@@ -99,18 +89,10 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
           e.preventDefault()
           send(input)
         }}
-        className="flex items-center gap-2"
+        className="cc-composer flex items-center gap-2.5"
       >
-        <input
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="描述想找回的画面或对话…"
-          className="h-9 min-w-0 flex-1 rounded-full bg-fill px-3.5 text-[13px] text-label outline-none placeholder:text-label3 focus:ring-2 focus:ring-accent/70"
-        />
+        <RecallInput value={input} onChange={setInput} busy={busy} />
         <MicButton disabled={busy} onText={setInput} onSubmit={send} onNotice={onNotice} />
-        <button type="submit" disabled={busy || !input.trim()} aria-label="发送" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-opacity disabled:opacity-40">
-          <Send size={15} strokeWidth={1.9} />
-        </button>
       </form>
     </aside>
   )

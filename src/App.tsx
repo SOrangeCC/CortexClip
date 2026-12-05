@@ -11,6 +11,7 @@ import { DemoBar } from './components/DemoBar'
 import { ToastHost } from './components/ToastHost'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { EventDetail } from './components/detail/EventDetail'
+import { MemoryLoader } from './components/MemoryLoader'
 import { MemoryGraph } from './components/graph/MemoryGraph'
 import { ConsolidateModal } from './components/modals/ConsolidateModal'
 import { DejaVuToast } from './components/modals/DejaVuToast'
@@ -89,14 +90,14 @@ export default function App() {
         onTheme={changeTheme}
       />
 
-      <div className="relative z-10 flex min-h-0 flex-1">
-        <main className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+      <div className="cc-workspace relative z-10 flex min-h-0 flex-1">
+        <main className="cc-main flex min-w-0 flex-1 flex-col gap-3">
           <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => setView('graph')} />
 
           {view === 'timeline' ? (
             <>
-              <section className="glass flex min-h-[236px] flex-[0.92] flex-col rounded-[20px] p-4">
-                <div className="mb-2 flex items-start justify-between gap-4">
+              <section className="cc-timeline glass flex min-h-[236px] flex-[0.92] flex-col rounded-[20px] p-4">
+                <div className="cc-timeline-head mb-2 flex items-start justify-between gap-4">
                   <div>
                     <h1 className="text-[17px] font-semibold tracking-tight text-label">脑电波记忆时间轴</h1>
                     <p className="mb-2 mt-0.5 text-[12px] text-label2">
@@ -106,20 +107,20 @@ export default function App() {
                   </div>
                   <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} />
                 </div>
-                <div className="min-h-0 flex-1">
+                <div className="cc-wave-plot min-h-0 flex-1">
                   {ev.loading ? (
-                    <div className="flex h-full items-center justify-center text-[12px] text-label2">正在读取本地记忆…</div>
+                    <div className="flex h-full items-center justify-center"><MemoryLoader>正在读取本地记忆…</MemoryLoader></div>
                   ) : (
                     <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={ev.setSelectedId} />
                   )}
                 </div>
               </section>
-              <section className="min-h-0 flex-1">
+              <section className="cc-detail min-h-0 flex-1">
                 <EventDetail event={ev.selected} onToggleStar={(id) => void ev.toggleStar(id)} onNotify={(m) => push('success', m)} />
               </section>
             </>
           ) : (
-            <section className="glass min-h-0 flex-1 rounded-[20px]">
+            <section className="cc-graph glass min-h-0 flex-1 rounded-[20px]">
               <MemoryGraph events={ev.events} selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
             </section>
           )}

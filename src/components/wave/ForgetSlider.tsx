@@ -11,7 +11,7 @@ interface Props {
 export function ForgetSlider({ pos, hours, onChange }: Props) {
   const fill = (pos / (FORGET_STOPS.length - 1)) * 100
   return (
-    <div className="w-[330px] shrink-0 rounded-[14px] bg-fill px-4 py-3">
+    <div className="cc-forget w-[330px] max-w-full shrink-0 rounded-[14px] bg-fill px-4 py-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
           <Clock size={13} strokeWidth={1.8} className="text-label2" />
@@ -46,6 +46,7 @@ export function ForgetSlider({ pos, hours, onChange }: Props) {
         {FORGET_STOPS.map((s, i) => (
           <button
             key={s.label}
+            type="button"
             onClick={() => onChange(i)}
             className={`rounded px-1 text-[11px] transition-colors ${
               Math.abs(pos - i) < 0.5 ? 'font-semibold text-label' : 'text-label2 hover:text-label'

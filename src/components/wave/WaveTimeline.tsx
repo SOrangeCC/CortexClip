@@ -1,5 +1,17 @@
 import { useMemo, useState } from 'react'
 import type { MemoryEvent } from '../../types'
+import { useSize } from '../../lib/useSize'
+import { useEasedList } from '../../lib/useEased'
+import { areaPath, smoothPath, type Pt } from '../../lib/wave'
+import { pct, shortTime, timeToSec } from '../../lib/time'
+import { C, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
+
+interface Props {
+  events: MemoryEvent[]
+  selectedId: number | null
+  flashId: number | null
+  onSelect: (id: number) => void
+}
 
 // SVG 内的实心五角星，替代 emoji
 function Star({ x, y, size, color }: { x: number; y: number; size: number; color: string }) {
@@ -9,34 +21,11 @@ function Star({ x, y, size, color }: { x: number; y: number; size: number; color
     </svg>
   )
 }
-import { useSize } from '../../lib/useSize'
-import { useEasedList } from '../../lib/useEased'
-import { areaPath, smoothPath, type Pt } from '../../lib/wave'
-import { pct, shortTime, timeToSec } from '../../lib/time'
-import { C, HIGH_SALIENCE, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
-
-interface Props {
-  events: MemoryEvent[]
-  selectedId: number | null
-  flashId: number | null
-  onSelect: (id: number) => void
-}
-
-const PAD = { l: 46, r: 28, t: 24, b: 38 }
-const GRID = [0, 0.25, 0.5, 0.75, 1]
 
 export function WaveLegend() {
   const item = 'flex items-center gap-1.5 text-[11px] text-label2'
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <span className={item}>
-        <i className="h-0.5 w-5 rounded bg-cyanx" />
-        记忆强度
-      </span>
-      <span className={item}>
-        <i className="w-5 border-t border-dashed border-label2" />
-        显著度
-      </span>
       {[['常规认知', C.cyan], ['高显著异常', C.coral], ['星标巩固', C.violet]].map(([t, c]) => (
         <span key={t} className={item}>
           <i className="h-2 w-2 rounded-full" style={{ background: c }} />
@@ -52,94 +41,144 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
   const [hoverId, setHoverId] = useState<number | null>(null)
   const sorted = useMemo(() => [...events].sort((a, b) => timeToSec(a.time) - timeToSec(b.time)), [events])
   const strengths = useEasedList(sorted.map((e) => e.memory_strength))
-  const plotW = Math.max(10, w - PAD.l - PAD.r)
-  const plotH = Math.max(10, h - PAD.t - PAD.b)
-  const baseY = PAD.t + plotH
-  const t0 = sorted.length ? timeToSec(sorted[0].time) : 0
-  const t1 = sorted.length ? timeToSec(sorted[sorted.length - 1].time) : 1
-  const span = Math.max(1, t1 - t0)
-  const xAt = (e: MemoryEvent) => PAD.l + ((timeToSec(e.time) - t0) / span) * plotW
-  const yAt = (v: number) => baseY - clamp(v, 0, 1) * plotH
+  const left = w < 480 ? 48 : 52
+  const right = Math.max(left + 28, w - 11)
+  const start = left + 10
+  const end = right - 10
+  const span = Math.max(1, end - start)
+  const firstTime = sorted.length ? timeToSec(sorted[0].time) : 0
+  const timeRange = sorted.length ? timeToSec(sorted[sorted.length - 1].time) - firstTime : 0
+  const axisY = Math.max(72, h - 23)
+  const peakBase = axisY * 0.46
+  const peakHeight = Math.max(12, peakBase - 11)
+  const salienceY = axisY * 0.66
+  const speechY = axisY * 0.96
+  const xs = sorted.map((e) => (timeRange ? start + ((timeToSec(e.time) - firstTime) / timeRange) * span : (start + end) / 2))
+  const anchors = sorted.map((event, i) => {
+    const x = xs[i]
+    const begin = i ? (xs[i - 1] + x) / 2 : left
+    const finish = i + 1 < xs.length ? (x + xs[i + 1]) / 2 : right
+    return { event, x, begin, finish, y: peakBase - peakHeight * clamp(strengths[i] ?? event.memory_strength, 0, 1) }
+  })
 
-  const strengthPts: Pt[] = sorted.map((e, i) => ({ x: xAt(e), y: yAt(strengths[i] ?? 0) }))
-  const salPts: Pt[] = sorted.map((e) => ({ x: xAt(e), y: yAt(e.salience_score) }))
-  const hoverIdx = sorted.findIndex((e) => e.event_id === hoverId)
-  const hover = hoverIdx >= 0 ? sorted[hoverIdx] : null
-  const hoverPt = hoverIdx >= 0 ? strengthPts[hoverIdx] : null
+  // 每个事件占据自己的时间格，只有波峰高度编码实测值（记忆强度）
+  const hills: Pt[] = []
+  const flanks = [0, 0.24, 0.46, 0.7, 0.88, 1]
+  const profile = [0, 0.045, 0.18, 0.33, 0.67, 1]
+  for (const { x, y, begin, finish } of anchors) {
+    const amplitude = peakBase - y
+    for (let j = hills.length ? 1 : 0; j < flanks.length; j++) {
+      hills.push({ x: begin + flanks[j] * (x - begin), y: peakBase - amplitude * profile[j] })
+    }
+    for (let j = flanks.length - 2; j >= 0; j--) {
+      hills.push({ x: finish - flanks[j] * (finish - x), y: peakBase - amplitude * profile[j] })
+    }
+  }
+
+  // 显著度与语音密度：按各切片自身数值采样的包络柱，不是音频波形
+  const salienceBars: string[] = []
+  const speechBars: string[] = []
+  let index = 0
+  const step = Math.max(2, (right - left) / 345)
+  for (let x = left; anchors.length && x <= right; x += step) {
+    while (index + 1 < anchors.length && x > anchors[index].finish) index++
+    const a = anchors[index]
+    const half = x < a.x ? a.x - a.begin : a.finish - a.x
+    const d = Math.min(1, Math.abs(x - a.x) / Math.max(1, half))
+    const envelope = Math.cos((d * Math.PI) / 2) ** 2.4
+    const texture = 0.72 + 0.28 * Math.cos((x - a.x) * 0.71)
+    const salience = 0.45 + envelope * texture * a.event.salience_score * axisY * 0.115
+    salienceBars.push(`M${x.toFixed(1)} ${(salienceY - salience).toFixed(1)}v${(2 * salience).toFixed(1)}`)
+    const neighbor = anchors[x < a.x ? Math.max(0, index - 1) : Math.min(anchors.length - 1, index + 1)]
+    const blend = clamp(Math.abs(x - a.x) / Math.max(1, Math.abs(neighbor.x - a.x)), 0, 1)
+    const speech = a.event.breakdown.speech + (neighbor.event.breakdown.speech - a.event.breakdown.speech) * blend
+    if (salienceBars.length % 2 === 1) speechBars.push(`M${x.toFixed(1)} ${speechY.toFixed(1)}v-${(0.6 + speech * axisY * 0.2).toFixed(1)}`)
+  }
+  const hover = anchors.find((a) => a.event.event_id === hoverId)
+  const tickStep = Math.max(1, Math.ceil((sorted.length * 45) / span))
 
   return (
     <div ref={ref} className="relative h-full w-full select-none">
-      {w > 0 && h > 0 && (
-        <svg width={w} height={h} className="absolute inset-0 overflow-visible">
+      {w > 0 && h > 0 && anchors.length > 0 && (
+        <svg width={w} height={h} className="cc-wave absolute inset-0" aria-label="情景记忆时间轴，选择波峰或波形查看切片">
           <defs>
-            <linearGradient id="waveFill" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor={C.cyan} stopOpacity="0.26" />
+            <linearGradient id="cc-ridge-fill" x1="0" y1="0" x2="0" y2="1">
+              <stop stopColor={C.cyan} stopOpacity="0.3" />
               <stop offset="1" stopColor={C.cyan} stopOpacity="0" />
             </linearGradient>
           </defs>
-          {GRID.map((g) => (
-            <g key={g}>
-              <line x1={PAD.l} x2={PAD.l + plotW} y1={yAt(g)} y2={yAt(g)} stroke={C.edge} strokeOpacity={g === 0 ? 0.2 : 0.08} strokeDasharray={g === 0 ? undefined : '3 5'} />
-              <text x={PAD.l - 10} y={yAt(g) + 3.5} textAnchor="end" className="fill-label2 text-[10px] tabular-nums">
-                {Math.round(g * 100)}
-              </text>
+          {[[peakBase, '记忆强度'], [salienceY, '显著度'], [speechY, '语音密度']].map(([y, label]) => (
+            <g key={label}>
+              <line x1={left} x2={right} y1={y} y2={y} stroke={C.edge} strokeOpacity="0.12" />
+              <text x={left - 7} y={Number(y) + 3} textAnchor="end" className="cc-wave-label">{label}</text>
             </g>
           ))}
-          <text x={PAD.l - 10} y={PAD.t - 10} textAnchor="end" className="fill-label2 text-[10px]">强度</text>
-          {sorted.map((e) => (
-            <g key={`tick-${e.event_id}`}>
-              <line x1={xAt(e)} x2={xAt(e)} y1={baseY} y2={baseY + 5} stroke={C.edge} strokeOpacity="0.25" />
-              <text x={xAt(e)} y={baseY + 19} textAnchor="middle" className="fill-label2 text-[10px] tabular-nums">
-                {shortTime(e.time)}
-              </text>
-            </g>
-          ))}
-          {sorted.length > 1 && (
-            <>
-              <path d={areaPath(strengthPts, baseY)} fill="url(#waveFill)" />
-              <path d={smoothPath(salPts)} fill="none" stroke={C.slate} strokeOpacity="0.8" strokeWidth="1.2" strokeDasharray="4 5" />
-              <path d={smoothPath(strengthPts)} fill="none" stroke={C.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </>
-          )}
-          {hoverPt && <line x1={hoverPt.x} x2={hoverPt.x} y1={hoverPt.y} y2={baseY} stroke={C.edge} strokeOpacity="0.25" strokeDasharray="2 4" />}
-          {sorted.map((e, i) => {
-            const p = strengthPts[i]
-            const color = eventColor(e)
-            const peak = e.salience_score >= HIGH_SALIENCE || e.is_starred
-            const active = e.event_id === selectedId
-            const flashing = e.event_id === flashId
-            const r = peak ? 6 : 4
+          <path d={areaPath(hills, peakBase)} fill="url(#cc-ridge-fill)" />
+          <path d={smoothPath(hills)} fill="none" stroke={C.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          <path d={salienceBars.join('')} fill="none" stroke={C.slate} strokeOpacity="0.75" strokeWidth={step * 0.59} strokeLinecap="round" />
+          <path d={speechBars.join('')} fill="none" stroke={C.blue} strokeOpacity="0.7" strokeWidth={step * 1.35} />
+          {anchors.map(({ event, x, y, begin, finish }, i) => {
+            const color = eventColor(event)
+            const marked = event.event_id === selectedId || event.event_id === flashId
+            const active = marked || event.event_id === hoverId
+            const peak = active || event.is_starred || event.salience_score >= 0.85
             return (
-              <g key={e.event_id} style={{ cursor: 'pointer' }} onClick={() => onSelect(e.event_id)} onMouseEnter={() => setHoverId(e.event_id)} onMouseLeave={() => setHoverId(null)}>
-                <circle cx={p.x} cy={p.y} r={18} fill="transparent" />
-                {(active || flashing) && <circle cx={p.x} cy={p.y} r={r + 4} fill="none" stroke={color} strokeOpacity="0.7" strokeWidth="1.2" className={flashing ? 'pulse-ring' : ''} />}
-                <circle cx={p.x} cy={p.y} r={r} style={{ fill: peak ? color : 'var(--pop)' }} stroke={peak ? '#fff' : color} strokeWidth={peak ? 1.5 : 1.8} />
-                {e.is_starred && <Star x={p.x - 5.5} y={p.y - 21} size={11} color={C.violet} />}
+              <g
+                key={event.event_id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={event.event_id === selectedId}
+                aria-label={`${event.time}，${KIND_LABEL[event.kind]}，记忆强度 ${pct(event.memory_strength)}`}
+                className="cc-wave-event"
+                onClick={() => onSelect(event.event_id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    onSelect(event.event_id)
+                  }
+                }}
+                onMouseEnter={() => setHoverId(event.event_id)}
+                onMouseLeave={() => setHoverId(null)}
+                onFocus={() => setHoverId(event.event_id)}
+                onBlur={() => setHoverId(null)}
+              >
+                <rect x={begin} y="0" width={Math.max(1, finish - begin)} height={axisY + 3} fill="transparent" />
+                {active && <line x1={x} x2={x} y1={y + 4} y2={axisY + 1} stroke={color} strokeOpacity="0.45" strokeDasharray="2 4" />}
+                {marked && <circle cx={x} cy={y} r="8" fill="none" stroke={color} strokeOpacity="0.7" strokeWidth="1.2" className={event.event_id === flashId ? 'pulse-ring' : ''} />}
+                <circle cx={x} cy={y} r={peak ? 5 : 3.5} style={{ fill: peak ? color : 'var(--pop)' }} stroke={peak ? '#fff' : color} strokeWidth={peak ? 1.5 : 1.8} />
+                {event.is_starred && <Star x={x - 5.5} y={y - 19} size={11} color={C.violet} />}
+                <line x1={x} x2={x} y1={axisY} y2={axisY + 4} stroke={C.edge} strokeOpacity="0.25" />
+                {i % tickStep === 0 && (
+                  <text x={x} y={axisY + 17} textAnchor="middle" className="cc-wave-tick" style={{ fill: active ? 'rgb(var(--label))' : 'rgb(var(--label) / 0.6)' }}>
+                    {shortTime(event.time)}
+                  </text>
+                )}
               </g>
             )
           })}
         </svg>
       )}
-      {hover && hoverPt && (
+      {hover && (
         <div
-          className="glass-strong pointer-events-none absolute z-20 w-60 rounded-[14px] px-3 py-2.5"
-          style={{ left: clamp(hoverPt.x - 120, 4, Math.max(4, w - 244)), top: hoverPt.y > 120 ? hoverPt.y - 112 : hoverPt.y + 16 }}
+          className="glass-strong pointer-events-none absolute z-20 w-60 max-w-full rounded-[14px] px-3 py-2.5"
+          style={{ left: clamp(hover.x - 120, 0, Math.max(0, w - 240)), top: clamp(hover.y + 14, 0, Math.max(0, h - 104)) }}
         >
           <div className="flex items-center justify-between text-[11px]">
-            <span className="tabular-nums text-label2">{hover.time}</span>
-            <span className="rounded-full px-2 py-px text-[10.5px]" style={{ color: eventColor(hover), background: `${eventColor(hover)}26` }}>
-              {KIND_LABEL[hover.kind]}
+            <span className="tabular-nums text-label2">{hover.event.time}</span>
+            <span className="rounded-full px-2 py-px text-[10.5px]" style={{ color: eventColor(hover.event), background: `${eventColor(hover.event)}26` }}>
+              {KIND_LABEL[hover.event.kind]}
             </span>
           </div>
-          <div className="mt-1 text-[12px] font-semibold text-label">{hover.app}</div>
-          <div className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-label2">{hover.summary}</div>
-          <div className="mt-1 text-[10.5px] tabular-nums text-label2">
-            强度 {pct(hover.memory_strength)} · 显著度 {pct(hover.salience_score)}
+          <div className="mt-1 truncate text-[12px] font-semibold text-label">{hover.event.window_title}</div>
+          <div className="mt-1 flex flex-wrap gap-x-2 text-[10.5px] tabular-nums text-label2">
+            <span>记忆强度 {pct(hover.event.memory_strength)}</span>
+            <span>显著度 {pct(hover.event.salience_score)}</span>
+            <span>语音密度 {pct(hover.event.breakdown.speech)}</span>
           </div>
         </div>
       )}
       {sorted.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-label2">时间轴为空，点击右上角「录制」开始采集</div>
+        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-label2">时间轴为空，点击「开始录制」添加记忆</div>
       )}
     </div>
   )
