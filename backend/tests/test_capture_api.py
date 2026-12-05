@@ -110,7 +110,10 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert client("POST", route + "/recall", {"query": "CUDA error"})[2]["hits"][0]["event_id"] == 2
     assert {node["id"] for node in client("GET", route + "/graph")[2]["nodes"]} == {1, 2}
     stats = client("POST", route + "/consolidate", {})[2]["compression_stats"]
-    assert stats == {"raw_frames": 3, "memories": 2, "ratio": 2 / 3}
+    assert stats == {"raw_frames": 3, "memories": 2, "ratio": 2 / 3, "redundancy_percent": 33.3}
+    browser_stats = client("POST", route + "/consolidate", {},
+                           headers={"Origin": "http://127.0.0.1:5173"})[2]["compression_stats"]
+    assert browser_stats["ratio"] == 33.3
     assert client("GET", route + "/proactive-hint?current_event_id=2")[0] == 200
 
     star = route + "/events/2/star"
@@ -120,11 +123,12 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert client("POST", star, {"starred": False})[2]["memory_strength"] == recent["base_strength"]
     assert client("POST", star, {"starred": True})[0] == 200
 
-    assert client("GET", route + "/export")[0] == 202
-    exported = _wait(client, route + "/export/status", "ready")
+    exact = f"{PREFIX}/{directory.name}"
+    assert client("GET", exact + "/export")[0] == 202
+    exported = _wait(client, exact + "/export/status", "ready")
     with ZipFile(exported["path"]) as archive:
         assert {"manifest.json", "timeline.json"} <= set(archive.namelist())
-    status, _, deleted = client("DELETE", route + "/recent?minutes=5")
+    status, _, deleted = client("DELETE", exact + "/recent?minutes=5")
     assert status == 200
     assert deleted["deleted_event_ids"] == [2, 3]
     assert deleted["deleted_asr_segments"] == 1
@@ -135,7 +139,62 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     with closing(sqlite3.connect(directory / "memory.db")) as db:
         assert db.execute("SELECT event_id FROM episodic_index").fetchall() == [(1,)]
         assert db.execute("SELECT COUNT(*) FROM memory_state").fetchone() == (0,)
-    assert client("DELETE", route + "/recent", {"since_ms": 309_000})[2]["deleted_events"] == 0
+    assert client("DELETE", exact + "/recent", {"since_ms": 309_000})[2]["deleted_events"] == 0
+
+
+def test_write_requests_do_not_follow_latest_session(tmp_path, client):
+    first = _seed(tmp_path)
+    demo = f"{PREFIX}/demo-session-001"
+    assert client("POST", demo + "/events/2/star", {"starred": True})[0] == 404
+    assert client("GET", demo + "/timeline")[1]["X-Cortex-Session"] == first.name
+    with TimelineStore.open(tmp_path / "sessions" / "newer" / "memory.db") as store:
+        store.log_event(timestamp_ms=ORIGIN + 330_000, frame_path="frames/next.jpg")
+    assert client("GET", demo + "/timeline")[1]["X-Cortex-Session"] == first.name
+    assert client("POST", demo + "/events/2/star", {"starred": True})[1]["X-Cortex-Session"] == first.name
+    bad = f"{PREFIX}/misspelled"
+    assert client("GET", bad + "/timeline")[1]["X-Cortex-Session"] == "newer"
+    assert client("POST", bad + "/events/1/star", {"starred": True})[0] == 404
+    assert client("DELETE", bad + "/recent")[0] == 404
+    assert client("DELETE", demo + "/recent")[0] == 404
+    assert client("POST", bad + "/record/stop")[0] == 404
+
+
+def test_foreign_web_pages_cannot_call_local_controls(client):
+    requested = f"{PREFIX}/capture-test"
+    assert client("POST", requested + "/record/start", {"duration": 1},
+                  headers={"Origin": "https://example.com"})[0] == 403
+    assert client("GET", requested + "/export", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert client("POST", requested + "/record/stop", headers={"Referer": "https://example.com/a"})[0] == 403
+    assert client("GET", PREFIX, headers={"Host": "example.com"})[0] == 403
+
+
+def test_interrupted_purge_hides_files_and_retries(tmp_path, client, monkeypatch):
+    from pathlib import Path
+
+    directory = _seed(tmp_path)
+    route = f"{PREFIX}/{directory.name}"
+    frame = next((directory / "frames").glob("frame_000002_*"))
+    audio = next((directory / "audio").glob("seg_000002_*"))
+    unlink = Path.unlink
+
+    def locked(path, *args, **kwargs):
+        if path == audio:
+            raise PermissionError("simulated open audio handle")
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Path, "unlink", locked)
+        assert client("DELETE", route + "/recent?minutes=5")[0] == 503
+        assert frame.is_file() and audio.is_file()
+        assert client("GET", route + f"/frames/{frame.name}")[0] == 404
+        assert client("POST", route + "/record/start", {"duration": 1})[0] == 409
+        result = run_asr_for_capture(tmp_path, directory.name, FakeASRBackend(), force=True)
+        assert result.segments_written == 1
+        with closing(sqlite3.connect(directory / "memory.db")) as db:
+            assert db.execute("SELECT COUNT(*) FROM asr_segments").fetchone() == (1,)
+
+    assert client("DELETE", route + "/recent?minutes=5")[0] == 200
+    assert not frame.exists() and not audio.exists()
 
 
 def _wait(client, path, state):
@@ -157,6 +216,8 @@ def test_recording_start_is_nonblocking_and_stop_is_cooperative(tmp_path, client
     def capture(root, session_id, *, duration, interval, stop_event, **options):
         assert duration is None
         assert interval == 0.25
+        assert options["exclude_processes"] == ("Private.exe",)
+        assert options["exclude_window_titles"] == ("Personal Vault",)
         assert stop_event.wait(2)
         _seed(root)
         assert session_id == "capture-api-test"
@@ -164,7 +225,9 @@ def test_recording_start_is_nonblocking_and_stop_is_cooperative(tmp_path, client
 
     monkeypatch.setattr(jobs, "run_capture", capture)
     route = f"{PREFIX}/capture-api-test/record"
-    assert client("POST", route + "/start", {"duration": None, "interval": 0.25})[2]["state"] == "recording"
+    request = {"duration": None, "interval": 0.25, "exclude_processes": [" Private.exe "],
+               "exclude_window_titles": ["Personal Vault"]}
+    assert client("POST", route + "/start", request)[2]["state"] == "recording"
     assert client("GET", route + "/status")[2]["state"] == "recording"
     assert client("POST", route + "/stop")[2]["state"] == "stopping"
     assert _wait(client, route + "/status", "stopped")["capture"]["events"] == 3

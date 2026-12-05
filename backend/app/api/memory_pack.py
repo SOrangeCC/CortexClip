@@ -31,6 +31,7 @@ def export_memory_pack(root: Path, reader: SessionReader, *, ffmpeg: str) -> dic
     with scratch_directory(output.parent, ".pack-") as folder:
         archive_path = folder / "memory-pack.zip"
         with reader.lock:
+            snapshot = reader.index.purge_revision()
             events = reader.timeline()
             keyframes = reader.db.execute("""
                 SELECT event_id, timestamp_ms, frame_path FROM timeline_events
@@ -59,7 +60,10 @@ def export_memory_pack(root: Path, reader: SessionReader, *, ffmpeg: str) -> dic
                 "session_id": reader.session_id, "events": len(events), "clips": len(clips),
                 "warning": warning,
             }, ensure_ascii=False))
-        os.replace(archive_path, output)
+        with reader.lock:
+            if reader.index.purge_revision() != snapshot or reader.purge_pending():
+                raise RuntimeError("Recent data was deleted while preparing this export")
+            os.replace(archive_path, output)
     return dict(path=str(output), events=len(events), clips=len(clips), warning=warning)
 
 

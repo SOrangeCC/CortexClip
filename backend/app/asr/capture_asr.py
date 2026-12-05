@@ -91,6 +91,9 @@ def run_asr_for_capture(
                 audio_dir = (path.parent / "audio").resolve()
                 if not media or audio_dir.parent != path.parent.resolve() or media.resolve().parent != audio_dir:
                     raise ValueError("audio path is outside the capture audio directory")
+                if _purge_pending(db, media.resolve()):
+                    result.skipped += 1
+                    continue
                 if not media.is_file():
                     raise ValueError("audio file is missing")
                 if media.stat().st_size:
@@ -119,6 +122,9 @@ def run_asr_for_capture(
                     if (row[0] if row else "0") != revision:
                         result.errors.append("Recent data was deleted during ASR; rerun for the remaining audio.")
                         break
+                    if _purge_pending(db, media.resolve()):
+                        result.skipped += 1
+                        continue
                     # Another indexer may have finished while the model ran.
                     if not media.is_file() or (not force and _done(db, stored)):
                         result.skipped += 1
@@ -145,3 +151,13 @@ def _done(db: sqlite3.Connection, path: str) -> bool:
         SELECT 1 FROM capture_asr_done WHERE audio_segment_path = ?
         UNION ALL SELECT 1 FROM asr_segments WHERE audio_segment_path = ? LIMIT 1
     """, (path, path)).fetchone() is not None
+
+
+def _purge_pending(db: sqlite3.Connection, path: Path) -> bool:
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_purge_pending'"
+    ).fetchone():
+        return False
+    return db.execute(
+        "SELECT 1 FROM capture_purge_pending WHERE path = ?", (str(path),),
+    ).fetchone() is not None

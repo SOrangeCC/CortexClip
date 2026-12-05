@@ -108,7 +108,7 @@ def delete_recent(reader: SessionReader, pack_path: Path, since_ms: int | None, 
                     ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1
                 """)
             db.executemany("INSERT OR IGNORE INTO capture_purge_pending VALUES (?)",
-                           [(str(p),) for p in files])
+                           [(str(p),) for p in sorted(files)])
             db.commit()
         except BaseException:
             db.rollback()
@@ -133,7 +133,14 @@ def delete_recent(reader: SessionReader, pack_path: Path, since_ms: int | None, 
                     time.sleep(0.025 * (attempt + 1))
             db.execute("DELETE FROM capture_purge_pending WHERE path = ?", (stored,))
             deleted_files += int(existed)
-        checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        # An external SQLite reader can hold the WAL even after normal files
+        # are gone. Keep the write API prompt and surface the result.
+        busy_timeout = db.execute("PRAGMA busy_timeout").fetchone()[0]
+        try:
+            db.execute("PRAGMA busy_timeout=200")
+            checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        finally:
+            db.execute(f"PRAGMA busy_timeout={busy_timeout}")
         return dict(deleted_event_ids=removed_ids, deleted_events=len(removed_ids),
                     deleted_asr_segments=asr_deleted, deleted_files=deleted_files,
                     since_ms=cutoff, wal_truncated=not bool(checkpoint[0]))

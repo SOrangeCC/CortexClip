@@ -334,6 +334,7 @@ class ScreenSampler:
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         sequence_start: int = 0,
+        window_allowed: Optional[Callable[[WindowInfo], bool]] = None,
     ) -> None:
         if float(interval_seconds) <= 0:
             raise ValueError("interval_seconds must be greater than zero")
@@ -352,16 +353,26 @@ class ScreenSampler:
         self.duplicate_threshold = float(duplicate_threshold)
         self._grabber = grabber if grabber is not None else MssGrabber()
         self._window_provider = window_provider or foreground_window
+        self._window_allowed = window_allowed
         self._clock = clock
         self._monotonic = monotonic
         self._sleep = sleep
         self._sequence = int(sequence_start)
         self._previous: Optional[FrameFingerprint] = None
 
-    def capture(self) -> FrameSample:
+    def capture(self) -> Optional[FrameSample]:
         """Grab one frame, decide whether it changed, and persist it if it did."""
         window = self._window_provider()
+        if self._window_allowed is not None and not self._window_allowed(window):
+            self._previous = None
+            return None
         image = self._grabber.grab(self.monitor)
+        if self._window_allowed is not None:
+            after = self._window_provider()
+            if after != window or not self._window_allowed(after):
+                image.close()
+                self._previous = None
+                return None
         fingerprint = frame_fingerprint(image)
         diff = (0.0 if self._previous is None
                 else grid_difference(self._previous.grid, fingerprint.grid))
@@ -412,7 +423,9 @@ class ScreenSampler:
                 break
             if self._monotonic() - started >= duration:
                 break
-            sink(self.capture())
+            sample = self.capture()
+            if sample is not None:
+                sink(sample)
             ticks += 1
             deadline = started + ticks * self.interval_seconds
             delay = min(deadline, started + duration) - self._monotonic()

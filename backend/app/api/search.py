@@ -144,9 +144,12 @@ def consolidate(events: list[dict], raw_frames: int) -> dict:
                 event_id = event["event_id"]
                 todos.append(dict(id=f"todo-{event_id}", event_id=event_id, text=sentence.strip()))
                 break
+    memories = len(storyline)
+    ratio = memories / raw_frames if raw_frames else 0.0
+    redundancy_percent = round(100 * (raw_frames - memories) / raw_frames, 1) if raw_frames else 0.0
     return {"storyline": storyline, "todos": todos,
-            "compression_stats": dict(raw_frames=raw_frames, memories=len(storyline),
-                                      ratio=len(storyline) / raw_frames if raw_frames else 0)}
+            "compression_stats": dict(raw_frames=raw_frames, memories=memories,
+                                      ratio=ratio, redundancy_percent=redundancy_percent)}
 
 
 def hint(events: list[dict], current_id: int) -> dict:

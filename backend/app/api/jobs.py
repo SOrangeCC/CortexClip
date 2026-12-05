@@ -10,7 +10,7 @@ from ..asr.capture_backends import create_capture_asr_backend
 from ..capture.runner import run_capture
 from ..vlm.indexer import index_session
 from ..vlm.local_vlm import ENDPOINT_ENV_VARS, VLMUnavailable, create_vlm_backend
-from .memory_pack import export_memory_pack
+from .memory_pack import export_memory_pack, pack_path
 from .store import SessionReader
 
 logger = logging.getLogger(__name__)
@@ -24,6 +24,7 @@ class Jobs:
         self.lock = RLock()
         self.recordings: dict[str, dict] = {}
         self.exports: dict[str, dict] = {}
+        self.downloads: dict[str, int] = {}
         self.capture_id: str | None = None
 
     def record_status(self, session_id: str, *, stop: bool = False) -> dict:
@@ -34,17 +35,27 @@ class Jobs:
                 job["stop"].set()
             return {"session_id": session_id, **{k: v for k, v in job.items() if k not in {"stop", "thread"}}}
 
-    def start_record(self, session_id: str, duration: float | None, interval: float) -> dict:
+    def start_record(
+        self,
+        session_id: str,
+        duration: float | None,
+        interval: float,
+        *,
+        exclude_processes: tuple[str, ...] = (),
+        exclude_window_titles: tuple[str, ...] = (),
+    ) -> dict:
         with self.lock:
             current = self.record_status(session_id)
             if current["state"] in {"recording", "stopping", "indexing"}:
                 return current
             if self.capture_id is not None:
                 raise RuntimeError(f"Desktop capture is active for {self.capture_id}")
-            if self.export_status(session_id)["state"] == "exporting":
+            if self.export_status(session_id)["state"] == "exporting" or self.download_active(session_id):
                 raise RuntimeError("Memory pack export is active")
             stop = Event()
             thread = Thread(target=self._record, args=(session_id, duration, interval, stop),
+                            kwargs={"exclude_processes": exclude_processes,
+                                    "exclude_window_titles": exclude_window_titles},
                             name=f"capture:{session_id}", daemon=True)
             self.recordings[session_id] = dict(state="recording", stop=stop, thread=thread)
             self.exports.pop(session_id, None)
@@ -52,10 +63,10 @@ class Jobs:
             thread.start()
             return self.record_status(session_id)
 
-    def _record(self, session_id: str, duration: float | None, interval: float, stop: Event):
+    def _record(self, session_id: str, duration: float | None, interval: float, stop: Event, **privacy):
         try:
             capture = run_capture(self.root, session_id, duration=duration, interval=interval,
-                                  stop_event=stop, ffmpeg=self.ffmpeg, segment_seconds=5)
+                                  stop_event=stop, ffmpeg=self.ffmpeg, segment_seconds=5, **privacy)
             with self.lock:
                 self.capture_id = None
                 self.recordings[session_id].update(state="indexing", capture=capture.to_dict())
@@ -102,26 +113,62 @@ class Jobs:
         with self.lock:
             if self.record_status(session_id)["state"] in {"recording", "stopping", "indexing"}:
                 raise RuntimeError("Stop recording and wait for indexing before exporting")
-            current = self.export_status(session_id)
-            if current["state"] == "exporting":
+            if reader.purge_pending():
+                raise RuntimeError("Retry deletion before exporting this session")
+            current = self.export_status(session_id, reader=reader)
+            if current["state"] in {"exporting", "ready"}:
                 return current
-            if (current["state"] == "ready" and Path(current["path"]).is_file()
-                    and current["session_end_ms"] == reader.stats()["end_ms"]):
-                return current
+            if self.download_active(session_id):
+                raise RuntimeError("Wait for the existing memory pack download to finish")
             thread = Thread(target=self._export, args=(reader,), name=f"export:{session_id}", daemon=True)
             self.exports[session_id] = dict(state="exporting", thread=thread)
             thread.start()
             return self.export_status(session_id)
 
-    def export_status(self, session_id: str) -> dict:
+    def export_status(self, session_id: str, *, reader: SessionReader | None = None) -> dict:
         with self.lock:
             job = self.exports.get(session_id, {"state": "idle"})
-            return {"session_id": session_id, **{key: val for key, val in job.items() if key != "thread"}}
+            if reader is not None and job["state"] == "ready":
+                path = pack_path(self.root, session_id)
+                if (reader.purge_pending() or path.is_symlink() or not path.is_file()
+                        or job["snapshot"] != self._export_snapshot(reader)):
+                    return {"session_id": session_id, "state": "idle"}
+            return {"session_id": session_id,
+                    **{key: val for key, val in job.items() if key not in {"thread", "snapshot"}}}
+
+    def begin_download(self, reader: SessionReader) -> Path:
+        session_id = reader.session_id
+        with self.lock:
+            state = self.export_status(session_id, reader=reader)["state"]
+            if state == "exporting":
+                raise RuntimeError("Memory pack export is still in progress")
+            if state != "ready":
+                raise FileNotFoundError("Memory pack is not available")
+            path = pack_path(self.root, session_id)
+            self.downloads[session_id] = self.downloads.get(session_id, 0) + 1
+            return path
+
+    def finish_download(self, session_id: str) -> None:
+        with self.lock:
+            remaining = self.downloads.get(session_id, 0) - 1
+            if remaining > 0:
+                self.downloads[session_id] = remaining
+            else:
+                self.downloads.pop(session_id, None)
+
+    def download_active(self, session_id: str) -> bool:
+        with self.lock:
+            return session_id in self.downloads
+
+    def _export_snapshot(self, reader: SessionReader) -> tuple[int | None, str]:
+        with reader.lock:
+            return reader.stats()["end_ms"], reader.index.purge_revision()
 
     def _export(self, reader: SessionReader):
         try:
+            snapshot = self._export_snapshot(reader)
             result = export_memory_pack(self.root, reader, ffmpeg=self.ffmpeg)
-            status = dict(state="ready", session_end_ms=reader.stats()["end_ms"], **result)
+            status = dict(state="ready", session_end_ms=snapshot[0], snapshot=snapshot, **result)
         except Exception as exc:
             logger.exception("Export failed for %s", reader.session_id)
             status = dict(state="failed", error=str(exc))
