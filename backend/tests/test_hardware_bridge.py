@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import sqlite3
@@ -191,3 +192,39 @@ def test_ble_bridge_actions_end_to_end_against_real_fastapi(tmp_path, backend_ur
     privacy_status = json.loads(bridge.get_status(backend_url, session_id).decode("utf-8"))
     assert privacy_status["m"] == "PRIVACY"
     assert privacy_status["n"] == 1
+
+
+def test_forward_actions_tracks_latest_session_when_unpinned_and_keeps_pinned(tmp_path, backend_url):
+    bridge = _load_ble_bridge()
+    old_dir = _seed(tmp_path, "session-old")
+    new_dir = _seed(tmp_path, "session-new")
+    with TimelineStore.open(new_dir / "memory.db") as store:
+        store.log_event(
+            timestamp_ms=ORIGIN + 600_000,
+            frame_path="frames/frame_000001_1796440000000.jpg",
+            window_title="Latest session event",
+        )
+
+    async def dispatch_once(initial_session: str, *, pinned: bool):
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        task = asyncio.create_task(
+            bridge.forward_actions(queue, backend_url, initial_session, pinned=pinned)
+        )
+        try:
+            await queue.put("STAR")
+            await asyncio.wait_for(queue.join(), timeout=4)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    # Unpinned bridge started on session-old switches to session-new on dispatch.
+    asyncio.run(dispatch_once("session-old", pinned=False))
+    with closing(sqlite3.connect(new_dir / "memory.db")) as db:
+        assert db.execute("SELECT is_starred FROM memory_state WHERE event_id = 3").fetchone() == (1,)
+    with closing(sqlite3.connect(old_dir / "memory.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM memory_state").fetchone() == (0,)
+
+    # Pinned bridge started on session-old stays strictly bound to session-old.
+    asyncio.run(dispatch_once("session-old", pinned=True))
+    with closing(sqlite3.connect(old_dir / "memory.db")) as db:
+        assert db.execute("SELECT is_starred FROM memory_state WHERE event_id = 2").fetchone() == (1,)

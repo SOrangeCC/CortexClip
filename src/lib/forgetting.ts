@@ -39,3 +39,10 @@ export const hoursLabel = (hours: number): string => {
   if (hours < 24) return `+${Math.round(hours)}小时`
   return `+${Number((hours / 24).toFixed(1))}天`
 }
+
+export const HARDWARE_DECAY_MAX_STEP = 10
+
+export const decayStepToForgetPos = (step: number): number => {
+  const clamped = Math.min(HARDWARE_DECAY_MAX_STEP, Math.max(0, Number.isFinite(step) ? step : 0))
+  return (clamped / HARDWARE_DECAY_MAX_STEP) * (FORGET_STOPS.length - 1)
+}

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
+import { decayStepToForgetPos } from './lib/forgetting'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
-import { apiConfig } from './api/client'
+import { api, apiConfig } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
 import { useEvents } from './state/useEvents'
 import { useHint } from './state/useHint'
@@ -33,6 +34,8 @@ export default function App() {
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
   const hint = useHint(ev.selectedId, context)
+  const lastHardwareDecayRef = useRef<number | null>(null)
+  const { setForgetPos } = ev
 
   const changeTheme = (next: ThemeMode) => {
     applyTheme(next)
@@ -42,6 +45,41 @@ export default function App() {
   useEffect(() => {
     setGraphSel(null)
   }, [context])
+
+  useEffect(() => {
+    if (mock) {
+      lastHardwareDecayRef.current = null
+      return
+    }
+    let cancelled = false
+    let inFlight = false
+    const poll = async () => {
+      if (inFlight || cancelled) return
+      inFlight = true
+      try {
+        const status = await api.hardwareStatus(ev.sessionId ?? undefined)
+        if (cancelled) return
+        const prev = lastHardwareDecayRef.current
+        if (prev === null) {
+          lastHardwareDecayRef.current = status.decay_step
+          if (status.decay_step > 0) setForgetPos(decayStepToForgetPos(status.decay_step))
+        } else if (status.decay_step !== prev) {
+          lastHardwareDecayRef.current = status.decay_step
+          setForgetPos(decayStepToForgetPos(status.decay_step))
+        }
+      } catch {
+        // Ignore transient offline errors when local backend is stopped.
+      } finally {
+        inFlight = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(() => void poll(), 800)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [mock, ev.sessionId, setForgetPos])
 
   useEffect(() => {
     // A srcdoc frame can report URL origin "null" even on a localhost page.

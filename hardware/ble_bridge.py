@@ -120,18 +120,22 @@ async def forward_actions(queue, base, session, *, pinned=False):
     while True:
         command = await queue.get()
         target_session = active_session
-        if not pinned and command not in DECAY and active_session == "demo-session-001":
-            resolved = await asyncio.to_thread(resolve_session_id, base, None)
-            if resolved != "demo-session-001":
+        if not pinned and command not in DECAY:
+            resolved = await asyncio.to_thread(
+                resolve_session_id, base, None, fallback=active_session,
+            )
+            if resolved != active_session:
                 active_session = resolved
                 target_session = resolved
-                log.info("Updated active session to %s", active_session)
+                log.info("Switched active session to %s", active_session)
         try:
             code = await asyncio.to_thread(post_action, base, target_session, command)
             log.info("%s -> HTTP %d", command, code)
         except (OSError, HTTPException) as error:
             # A timed-out request may already have been applied by the backend.
             log.warning("%s -> HTTP failed, not replaying: %s", command, error)
+        finally:
+            queue.task_done()
 
 
 async def sync_device(device, base, queue, session=None):
@@ -187,7 +191,8 @@ async def sync_device(device, base, queue, session=None):
 async def run(base, session=None):
     pinned = bool(isinstance(session, str) and session.strip())
     active_session = await asyncio.to_thread(resolve_session_id, base, session)
-    log.info("Using backend %s with session %s", base, active_session)
+    status_session = active_session if pinned else None
+    log.info("Using backend %s with session %s (pinned=%s)", base, active_session, pinned)
     commands = asyncio.Queue()
     sender = asyncio.create_task(forward_actions(commands, base, active_session, pinned=pinned))
     try:
@@ -196,7 +201,7 @@ async def run(base, session=None):
                 log.info("Scanning for %s", NAME)
                 device = await BleakScanner.find_device_by_name(NAME, timeout=6)
                 if device is not None:
-                    await sync_device(device, base, commands, active_session)
+                    await sync_device(device, base, commands, status_session)
                     log.info("BLE disconnected")
             except (BleakError, OSError, asyncio.TimeoutError) as error:
                 log.warning("BLE unavailable, reconnecting: %s", error)
