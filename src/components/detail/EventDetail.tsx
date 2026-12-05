@@ -9,11 +9,13 @@ import { SlicePlayer } from './SlicePlayer'
 interface Props {
   mock: boolean
   event: MemoryEvent | null
+  liveSessionId: string | null
+  exportAllowed: boolean
   onToggleStar: (id: number) => void
   onNotify: (msg: string) => void
 }
 
-export function EventDetail({ mock, event, onToggleStar, onNotify }: Props) {
+export function EventDetail({ mock, event, liveSessionId, exportAllowed, onToggleStar, onNotify }: Props) {
   if (!event) {
     return (
       <div className="glass flex h-full items-center justify-center rounded-xl text-[12.5px] text-label2">
@@ -26,7 +28,7 @@ export function EventDetail({ mock, event, onToggleStar, onNotify }: Props) {
 
   return (
     <div key={event.event_id} className="glass animate-fadeUp grid h-full min-h-0 grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] gap-4 rounded-2xl p-3.5">
-      <SlicePlayer event={event} accent={color} />
+      <SlicePlayer event={event} accent={color} mock={mock} />
 
       <div className="scroll-thin flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
         <div>
@@ -37,7 +39,7 @@ export function EventDetail({ mock, event, onToggleStar, onNotify }: Props) {
             <span className="text-[12px] text-label2">{KIND_LABEL[event.kind]}</span>
             <span className="ml-auto flex items-center gap-1 text-[12px] tabular-nums text-label2">
               <Clock size={12} strokeWidth={1.8} />
-              2026-05-16 {event.time}
+              {mock && '2026-05-16 '}{event.time}
             </span>
           </div>
           <h2 className="mt-1.5 text-[15px] font-semibold leading-snug text-label">{event.window_title}</h2>
@@ -81,7 +83,7 @@ export function EventDetail({ mock, event, onToggleStar, onNotify }: Props) {
             <Star size={14} strokeWidth={1.8} className={starred ? 'fill-current' : ''} />
             {starred ? '已星标巩固，点击取消' : '星标巩固（突触强化）'}
           </button>
-          <ExportPanel mock={mock} event={event} onDone={onNotify} />
+          <ExportPanel mock={mock} event={event} liveSessionId={liveSessionId} exportAllowed={exportAllowed} onDone={onNotify} />
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
-import { api } from '../../api/client'
+import { api, type MemoryContext } from '../../api/client'
 import { useSize } from '../../lib/useSize'
 import { APP_COLOR, C, clamp } from '../../lib/theme'
 import { GraphCard } from './GraphCard'
@@ -12,6 +12,7 @@ import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
 
 interface Props {
   events: MemoryEvent[]
+  context: MemoryContext
   selectedId: number | null
   onSelect: (id: number | null) => void
   onJump: (id: number) => void
@@ -27,7 +28,7 @@ function zoomAt(view: View, factor: number, x: number, y: number): View {
   return { k, tx: x - (x - view.tx) * k / view.k, ty: y - (y - view.ty) * k / view.k }
 }
 
-export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
+export function MemoryGraph({ events, context, selectedId, onSelect, onJump }: Props) {
   const { panelRef, expanded, toggleFullscreen } = useAtlasFullscreen()
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
@@ -36,7 +37,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const [hoverId, setHoverId] = useState<number | null>(null)
   const [edgeHint, setEdgeHint] = useState('')
   const gesture = useRef<Drag | null>(null)
-  const idKey = events.map(e => e.event_id).join(',')
+  const eventKey = JSON.stringify(events.map(e => [e.event_id, e.keywords, e.kind, e.is_starred]))
   const byId = useMemo(() => new Map(events.map(e => [e.event_id, e])), [events])
   const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges, !expanded)
   const positions = new Map(nodes.map(n => [n.id, n]))
@@ -50,9 +51,15 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
 
   useEffect(() => {
     let alive = true
-    void api.graph().then(g => { if (alive) setGraph(g) })
+    if (!context.mock && !context.sessionId) {
+      setGraph({ nodes: [], edges: [] })
+      return
+    }
+    void api.graph(context).then(g => { if (alive) setGraph(g) }).catch(() => {
+      if (alive) setGraph({ nodes: [], edges: [] })
+    })
     return () => { alive = false }
-  }, [idKey])
+  }, [context, eventKey])
 
   const radius = Math.max(1, Math.min(w - 18, h - 12) / 2)
   const cx = w / 2, cy = h / 2

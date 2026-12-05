@@ -1,5 +1,6 @@
 import { Activity, ArrowLeft, Brain, Circle, Loader2, Moon, Square } from 'lucide-react'
 import type { BlacklistApp } from '../state/useEvents'
+import type { RecordState } from '../types'
 import { mmss } from '../lib/time'
 import type { ThemeMode } from '../lib/theme'
 import { ModeSwitch } from './ModeSwitch'
@@ -12,7 +13,12 @@ interface Props {
   view: ViewKey
   onView: (v: ViewKey) => void
   recording: boolean
-  finishing: boolean
+  recordState: RecordState
+  recordBusy: boolean
+  forgetBusy: boolean
+  liveSessionId: string | null
+  liveLoading: boolean
+  modeLocked: boolean
   elapsed: number
   onRecord: () => void
   onConsolidate: () => void
@@ -31,9 +37,16 @@ const TABS: Array<{ key: ViewKey; label: string; Icon: typeof Activity }> = [
 ]
 
 export function TopBar(p: Props) {
+  const finishing = p.recordState === 'stopping' || p.recordState === 'indexing'
+  const pending = p.recordBusy || finishing
+  const pendingLabel = p.recordState === 'indexing' ? '正在索引…'
+    : p.recording || p.recordState === 'stopping' ? '正在停止…' : '正在启动…'
+
   return (
     <header className="cc-toolbar bar relative z-40 flex shrink-0 items-center gap-4 border-b-[0.5px] border-sep">
-      <button type="button" aria-label="返回首页" title="返回导览首页" className="cc-brand group flex min-w-0 items-center gap-3 text-left" onClick={() => window.parent.postMessage('cortexclip:close-terminal', '*')}>
+      <button type="button" aria-label="返回首页" title="返回导览首页" disabled={!p.mock && p.modeLocked}
+        className="cc-brand group flex min-w-0 items-center gap-3 text-left disabled:opacity-60"
+        onClick={() => window.parent.postMessage('cortexclip:close-terminal', '*')}>
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-accent text-white">
           <Brain size={18} strokeWidth={2} className="group-hover:hidden" />
           <ArrowLeft size={18} strokeWidth={2} className="hidden group-hover:block" />
@@ -64,11 +77,13 @@ export function TopBar(p: Props) {
       </nav>
 
       <div className="flex shrink-0 items-center gap-2">
-        <button type="button" aria-pressed={p.recording} disabled={p.finishing} onClick={p.onRecord} className={`btn disabled:opacity-60 ${p.recording ? 'btn-tint-green' : ''}`}>
-          {p.finishing ? (
+        <button type="button" aria-pressed={p.recording} aria-label={pending ? pendingLabel : p.recording ? '停止录制' : '开始录制'}
+          disabled={pending || p.forgetBusy || (!p.mock && p.liveLoading && !p.recording)}
+          onClick={p.onRecord} className={`btn disabled:opacity-60 ${p.recording ? 'btn-tint-green' : ''}`}>
+          {pending ? (
             <>
               <Loader2 size={13} className="animate-spin" />
-              正在建立索引…
+              <span role="status">{pendingLabel}</span>
             </>
           ) : p.recording ? (
             <>
@@ -86,12 +101,14 @@ export function TopBar(p: Props) {
             </>
           )}
         </button>
-        <button type="button" onClick={p.onConsolidate} className="btn">
+        <button type="button" onClick={p.onConsolidate} disabled={!p.mock && (p.liveLoading || !p.liveSessionId)} className="btn disabled:opacity-60">
           <Moon size={14} strokeWidth={1.8} />
           模拟睡眠巩固
         </button>
-        <PrivacyShield live={!p.mock} blacklist={p.blacklist} onToggle={p.onToggleBlacklist} onForget={p.onForget} />
-        <ModeSwitch mock={p.mock} onChange={p.onMode} />
+        <PrivacyShield mock={p.mock} blacklist={p.blacklist} onToggle={p.onToggleBlacklist}
+          onForget={p.onForget} liveSessionId={p.liveSessionId} recording={p.recording || pending}
+          forgetBusy={p.forgetBusy} liveLoading={p.liveLoading} />
+        <ModeSwitch mock={p.mock} onChange={p.onMode} disabled={p.modeLocked} />
         <ThemeSwitch theme={p.theme} onChange={p.onTheme} />
       </div>
     </header>

@@ -1,78 +1,130 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Download, FileText, Film, Loader2, Subtitles } from 'lucide-react'
+import { api, apiErrorMessage } from '../../api/client'
 import type { ExportStatus, MemoryEvent } from '../../types'
-import { api, errorText } from '../../api/client'
 import { buildMarkdown, buildSrt, downloadText, listExportFiles, type ExportFile } from '../../lib/exportMemory'
 
-interface Props {
-  mock: boolean
+interface MockProps {
   event: MemoryEvent
   onDone: (msg: string) => void
 }
 
+interface Props extends MockProps {
+  mock: boolean
+  liveSessionId: string | null
+  exportAllowed: boolean
+}
+
 const STEPS = ['切片裁剪', '字幕对齐', '打包 MP4 + SRT + MD']
 const STEP_MS = 520
+const EXPORT_POLL_MS = 1000
 
 const ICON = { mp4: Film, srt: Subtitles, md: FileText } as const
 
+export function ExportPanel({ event, onDone, mock, liveSessionId, exportAllowed }: Props) {
+  if (mock) return <MockExportPanel key={event.event_id} event={event} onDone={onDone} />
+  if (!liveSessionId || !exportAllowed) {
+    return (
+      <button type="button" disabled className="btn w-full py-2 disabled:opacity-70">
+        <Film size={14} strokeWidth={1.8} />
+        {liveSessionId ? '会话处理完成后可导出' : '选择会话后可导出'}
+      </button>
+    )
+  }
+  return <LiveExportPanel key={liveSessionId} sessionId={liveSessionId} onDone={onDone} />
+}
+
+function LiveExportPanel({ sessionId, onDone }: { sessionId: string; onDone: (msg: string) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<ExportStatus | null>(null)
+  const [error, setError] = useState('')
+  const operation = useRef<{ timer?: number } | null>(null)
+
+  useEffect(() => () => {
+    if (operation.current?.timer !== undefined) window.clearTimeout(operation.current.timer)
+    operation.current = null
+  }, [])
+
+  const run = () => {
+    if (operation.current) return
+    const pending: { timer?: number } = {}
+    operation.current = pending
+    setResult(null)
+    setError('')
+    setBusy(true)
+
+    const fail = (message: string) => {
+      if (operation.current !== pending) return
+      operation.current = null
+      setBusy(false)
+      setError(message)
+    }
+
+    const requestFailed = (reason: unknown) => fail(apiErrorMessage(reason))
+
+    const update = (status: ExportStatus) => {
+      if (operation.current !== pending) return
+      if (status.state === 'exporting') {
+        pending.timer = window.setTimeout(() => {
+          void api.exportStatus(sessionId).then(update, requestFailed)
+        }, EXPORT_POLL_MS)
+        return
+      }
+      if (status.state !== 'ready' || !status.download_url) {
+        fail(status.error || '记忆包未就绪，请重新导出。')
+        return
+      }
+      operation.current = null
+      setBusy(false)
+      setResult(status)
+      onDone('会话记忆包已生成，可以下载 ZIP。')
+    }
+
+    void api.startExport(sessionId).then(update, requestFailed)
+  }
+
+  return (
+    <div className="space-y-2" aria-busy={busy}>
+      {result?.download_url ? (
+        <a href={result.download_url} download className="btn btn-primary w-full py-2">
+          <Download size={14} strokeWidth={1.8} />
+          下载会话记忆包（ZIP）
+        </a>
+      ) : (
+        <button type="button" onClick={run} disabled={busy} className="btn w-full py-2 disabled:opacity-70">
+          {busy ? <Loader2 size={14} className="animate-spin" /> : <Film size={14} strokeWidth={1.8} />}
+          {busy ? '正在打包会话记忆…' : '导出会话记忆包（ZIP）'}
+        </button>
+      )}
+      {result && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-label2">
+          <span>{result.events ?? 0} 条记忆 · {result.clips ?? 0} 段视频</span>
+          <button type="button" onClick={run} className="text-accent hover:underline">重新获取</button>
+          {result.warning && <span className="basis-full">部分视频切片未能生成，其他内容仍可下载。</span>}
+        </div>
+      )}
+      {error && <p role="alert" className="break-words text-[11px] text-coral">{error}</p>}
+    </div>
+  )
+}
+
 // 导出记忆包：三步动画 → 生成文件预览卡 → 真实下载 Markdown 回顾文件
-export function ExportPanel({ mock, event, onDone }: Props) {
+function MockExportPanel({ event, onDone }: MockProps) {
   const [step, setStep] = useState(-1)
   const [files, setFiles] = useState<ExportFile[] | null>(null)
+  const timers = useRef<number[]>([])
   const busy = step >= 0 && step < STEPS.length
 
-  // Live：导出整个会话的记忆包（ZIP），由后端后台任务生成，这里轮询状态
-  const [job, setJob] = useState<ExportStatus | null>(null)
-  const [error, setError] = useState('')
-  const exporting = job?.state === 'exporting'
-  const doneRef = useRef(onDone)
-  doneRef.current = onDone
-
-  const finishLive = (st: ExportStatus) => {
-    setJob(st)
-    if (st.state === 'ready') doneRef.current(`记忆包已生成：${st.events ?? 0} 条记忆，${st.clips ?? 0} 个视频片段`)
-    if (st.state === 'failed') setError(st.error ?? '后端导出失败')
-  }
-
-  useEffect(() => {
-    if (!exporting) return
-    let cancelled = false
-    const id = window.setInterval(() => {
-      api
-        .exportStatus()
-        .then((st) => {
-          if (!cancelled && st.state !== 'exporting') finishLive(st)
-        })
-        .catch((e) => {
-          if (cancelled) return
-          setJob(null)
-          setError(errorText(e))
-        })
-    }, 1500)
-    return () => {
-      cancelled = true
-      window.clearInterval(id)
-    }
-  }, [exporting])
-
-  const runLive = async () => {
-    if (exporting) return
-    setError('')
-    setJob(null)
-    try {
-      finishLive(await api.exportStart())
-    } catch (e) {
-      setError(errorText(e))
-    }
-  }
+  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), [])
 
   const run = () => {
     if (busy) return
     setFiles(null)
     setStep(0)
-    STEPS.forEach((_, i) =>
+    timers.current = STEPS.map((_, i) =>
       window.setTimeout(() => {
         if (i < STEPS.length - 1) return setStep(i + 1)
+        timers.current = []
         setStep(STEPS.length)
         const list = listExportFiles(event)
         setFiles(list)
@@ -84,34 +136,6 @@ export function ExportPanel({ mock, event, onDone }: Props) {
   }
 
   const saveSrt = (f: ExportFile) => downloadText(f.name, buildSrt(event), 'application/x-subrip;charset=utf-8')
-
-  if (!mock) {
-    return (
-      <div className="space-y-2">
-        <button type="button" onClick={() => void runLive()} disabled={exporting} className="btn w-full py-2 disabled:opacity-70">
-          {exporting ? <Loader2 size={14} className="animate-spin" /> : <Film size={14} strokeWidth={1.8} />}
-          {exporting ? '后端正在打包记忆包…' : '导出本次会话记忆包（ZIP）'}
-        </button>
-        {error && <p className="text-[12px] leading-snug text-coral">{error}</p>}
-        {job?.state === 'ready' && (
-          <div className="animate-fadeUp space-y-1.5 rounded-[12px] bg-fill p-2.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-label">
-              <Check size={13} className="text-emeraldx" />
-              已生成：{job.events ?? 0} 条记忆 · {job.clips ?? 0} 个片段
-            </div>
-            {job.warning && <p className="text-[11px] leading-snug text-label2">{job.warning}</p>}
-            {job.path && <p className="break-all text-[10.5px] leading-snug text-label2">保存位置（后端所在电脑）：{job.path}</p>}
-            {job.download_url && (
-              <a href={job.download_url} download className="btn btn-primary w-full">
-                <Download size={13} strokeWidth={1.8} />
-                下载 ZIP
-              </a>
-            )}
-          </div>
-        )}
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-2">

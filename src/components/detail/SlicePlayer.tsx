@@ -7,12 +7,13 @@ import { FramePreview } from '../previews/FramePreview'
 interface Props {
   event: MemoryEvent
   accent: string
+  mock: boolean
 }
 
 const TICK_MS = 100
 
 // 模拟音视频切片播放器：点击播放/暂停，ASR 字幕随进度同步滚动
-export function SlicePlayer({ event, accent }: Props) {
+export function SlicePlayer({ event, accent, mock }: Props) {
   const [playing, setPlaying] = useState(false)
   const [pos, setPos] = useState(0)
   const subsRef = useRef<HTMLDivElement>(null)
@@ -71,7 +72,7 @@ export function SlicePlayer({ event, accent }: Props) {
   return (
     <div className="flex min-h-0 flex-col gap-2">
       <div className="group relative aspect-video w-full overflow-hidden rounded-[12px] shadow-[0_0_0_0.5px_rgba(255,255,255,.14)]">
-        <FramePreview event={event} className="h-full w-full" />
+        <FramePreview event={event} mock={mock} className="h-full w-full" />
         {playing && <div className="scan-line pointer-events-none absolute inset-x-0 top-0 z-20 h-8 bg-gradient-to-b from-white/10 to-transparent" />}
         <button onClick={toggle} aria-label={playing ? '暂停' : '播放'} className="absolute inset-0 z-20 flex items-center justify-center">
           <span className={`flex h-12 w-12 items-center justify-center rounded-full bg-black/40 shadow-[inset_0_0_0_0.5px_rgba(255,255,255,.3)] backdrop-blur-xl backdrop-saturate-150 transition-opacity ${playing ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'}`}>

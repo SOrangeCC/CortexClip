@@ -19,7 +19,8 @@ npm run dev        # http://127.0.0.1:5173
 npm run build
 ```
 
-- 顶栏右侧可切换 Mock / Live。Mock 使用本地模拟数据，Live 请求 `http://127.0.0.1:8000`，连不上时自动回退 Mock。
+- 在本地网页点「体验记忆终端」，再从顶栏切换 Mock / Live。Mock 使用模拟数据，Live 连接本机 `http://127.0.0.1:8000`。连接失败时会显示错误，可在会话栏重试。
+- Live 可选择已有录制或新建会话，执行真实录制启停、记忆包 ZIP 下载和最近五分钟删除。启用隐私盾的前台识别规则后，下次录制会停用音频。后端完成删除后页面才确认结果。
 - 前端依赖的 6 个接口：
   - `GET  /api/sessions/{id}/timeline`
   - `POST /api/sessions/{id}/recall`
@@ -27,22 +28,19 @@ npm run build
   - `GET  /api/sessions/{id}/graph`
   - `POST /api/sessions/{id}/consolidate`
   - `GET  /api/sessions/{id}/proactive-hint?current_event_id={id}`
-- 事件预览：`frame_path` 指向的图片加载失败时，自动显示对应事件的 SVG 预览。把截图放进 `public/frames/evt_XX.jpg` 即可替换。
+- Mock 使用事件专属图形预览。Live 读取真实截图并显示缺失状态。
 
 ## 后端
 
-`backend/` 是独立的 Python 项目，详见 [backend/README.md](backend/README.md)。当前状态：
-
-- 已有：屏幕关键帧与音频采集（SQLite `memory.db`）、候选片段、人工审核、ASR、剪辑与导出、PySide6 桌面壳、CLI。
-- 没有 HTTP 服务，上面 6 个接口尚未实现，前端 Live 模式暂时无法连接真实数据。
-- 没有 `salience_score`、`memory_strength`、`is_starred` 这些前端使用的字段。
+`backend/` 提供 Python 采集、索引和 FastAPI 服务。FFmpeg、语音识别和本地视觉模型的配置见 [backend/README.md](backend/README.md)。
 
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[api,capture,dev]"
 python -m pytest
+python -m app.api.server
 ```
 
 ## 协作约定
