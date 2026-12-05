@@ -387,6 +387,14 @@ class EpisodicIndexStore:
         except (TypeError, ValueError):
             return None
 
+    def purge_revision(self) -> str:
+        if not self._table_exists("capture_meta"):
+            return "0"
+        row = self._conn.execute(
+            "SELECT value FROM capture_meta WHERE key = 'purge_revision'"
+        ).fetchone()
+        return row[0] if row else "0"
+
     def asr_segments_for(
         self,
         event: Keyframe,
@@ -461,12 +469,20 @@ class EpisodicIndexStore:
 
     # --- writes --------------------------------------------------------------
 
-    def write_entries(self, entries: Sequence[Mapping[str, Any]]) -> int:
+    def write_entries(
+        self,
+        entries: Sequence[Mapping[str, Any]],
+        *,
+        expected_purge_revision: str | None = None,
+    ) -> int:
         """Upsert a batch of index rows atomically (one transaction)."""
         if not entries:
             return 0
         self._conn.execute("BEGIN IMMEDIATE")
         try:
+            if expected_purge_revision is not None and self.purge_revision() != expected_purge_revision:
+                self._conn.rollback()
+                return 0
             cursor = self._conn.executemany(_INDEX_UPSERT, entries)
             self._conn.execute("COMMIT")
         except BaseException:
@@ -563,6 +579,7 @@ def index_session(
 
     store = EpisodicIndexStore.open(db_path)
     try:
+        revision = store.purge_revision()
         keyframes = store.pending_keyframes(force=force, limit=limit)
         result.considered = len(keyframes)
         result.skipped = 0 if force else store.count_indexed()
@@ -631,7 +648,9 @@ def index_session(
                 "indexed_at_ms": indexed_at_ms,
             })
 
-        result.indexed = store.write_entries(entries)
+        result.indexed = store.write_entries(entries, expected_purge_revision=revision)
+        if entries and revision != store.purge_revision():
+            result.warnings.append("Recent data was deleted during indexing; refresh the remaining keyframes.")
         result.remaining = store.count_unindexed_keyframes()
         return result
     finally:

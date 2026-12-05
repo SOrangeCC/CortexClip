@@ -25,6 +25,10 @@ dependencies = []
 dynamic = ["version"]
 
 [project.optional-dependencies]
+api = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+]
 # The desktop shell: python -m app.gui
 gui = [
   "PySide6>=6.11",

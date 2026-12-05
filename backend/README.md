@@ -18,6 +18,8 @@ machine; there is no account, network service, or cloud upload in the core.
 | Layer | Behaviour |
 | --- | --- |
 | Capture | `capture` records screen keyframes (duplicate-suppressed JPEGs) and wall-clock audio chunks into `sessions/<id>/`, with one SQLite `memory.db` timeline |
+| Capture indexing | `asr-session` writes aligned transcripts into `memory.db`; `index-session` merges speech with vision summaries |
+| Live API | FastAPI serves timeline, recall, stars, graph, consolidation, hints, frames, and capture controls on loopback |
 | Session model | `session.json` manifest with ordered media segments and a canonical session clock; gaps are reported, never silently closed |
 | Candidates | `candidates.json` windows are normalized, ranked, deduplicated, and validated |
 | Review | `prepare-review` writes `review.json` + `review.md`; a person sets `selected` / `maybe` / `rejected`, priority, notes, and an adjusted window |
@@ -32,6 +34,58 @@ renders candidates and the timeline, and exposes the review/export surfaces; it
 does not add a capture page, model management, or editing features.
 
 ## Requirements
+
+### Live API and local models
+
+Run these commands from `CortexClip/backend` in the Windows desktop session.
+Use a version of FFmpeg that lists the `whisper` filter and put both `ffmpeg`
+and `ffprobe` on PATH. Put a local whisper.cpp GGML model at the ASR model path.
+
+```powershell
+python -m pip install -e ".[api,capture]"
+$env:CORTEX_ASR_MODEL = (Resolve-Path '.scratch/models/ggml-tiny.bin').Path
+$env:CORTEX_VLM_ENDPOINT = 'http://127.0.0.1:11434/v1'
+$env:CORTEX_VLM_SERVER_MODEL = 'qwen3.5:9b'
+$env:CORTEX_VLM_TIMEOUT = '180'
+python -m app.api.server
+```
+
+FastAPI listens at `http://127.0.0.1:8000` with interactive docs at `/docs`.
+Set `CORTEX_ROOT` to use a different capture root. Select **Live** in the
+frontend to read the latest capture. Unknown session IDs used by read endpoints
+fall back to the session with the latest captured evidence, with the resolved ID
+in `X-Cortex-Session`. Timeline responses to the localhost browser include
+clip-relative ASR offsets for the existing player. Standalone requests get
+local `HH:MM:SS` transcript times.
+
+To index an existing capture, run ASR before rebuilding its visual index:
+
+```powershell
+python -m app.cli.main asr-session capture-demo-voice --backend whisper --force
+python -m app.cli.main index-session capture-demo-voice --vlm-backend openai --force
+```
+
+`asr-session --backend fake` and `index-session --mock-vlm` are offline smoke
+tests. For OpenAI-compatible speech recognition set `CORTEX_ASR_BACKEND=openai`,
+`CORTEX_ASR_ENDPOINT`, `CORTEX_ASR_SERVER_MODEL`, and optionally
+`CORTEX_ASR_API_KEY`. An OpenDev vision endpoint uses the VLM variables above
+and optionally `CORTEX_VLM_API_KEY`. The existing
+`CORTEX_VLM_ALLOW_REMOTE=1` setting authorizes sending capture evidence beyond
+loopback.
+
+The session routes below are relative to `/api/sessions/{session_id}`.
+
+| Operation | Request |
+| --- | --- |
+| Start capture | `POST /record/start` with `{"duration":null,"interval":2}`. A null duration records until stopped. |
+| Stop capture | `POST /record/stop`, then poll `GET /record/status` through `stopping` and `indexing` to `stopped` or `failed`. |
+| Export | `GET /export` starts a background job and returns 202. Poll `GET /export/status` for `ready` and the local ZIP path. Clips use captured keyframes and available audio. |
+| Forget recent | `DELETE /recent?minutes=5` removes the last five minutes of captured evidence. A JSON body with `since_ms` supports an explicit millisecond cutoff. An overlapping audio chunk is removed in full, and the generated pack is invalidated. |
+
+The existing frontend's Live recording, export, and privacy buttons still need
+to call these control routes. The routes work directly through HTTP now.
+
+### Desktop and CLI
 
 - **Windows 11**
 - **Python 3.14** (`>=3.14,<3.15`)

@@ -54,6 +54,7 @@ def run_asr_for_capture(
         raise FileNotFoundError(f"memory.db not found: {path}")
     result = CaptureASRResult(session_id, backend.name)
     with TimelineStore.open(path) as timeline:
+        revision = timeline.get_meta("purge_revision", "0")
         # Capture uses epoch milliseconds. Subtract the per-tick offset to
         # recover the chunk's origin without rounding the filename timestamp.
         chunks: dict[str, tuple[int, int]] = {}
@@ -114,6 +115,10 @@ def run_asr_for_capture(
                                      backend.name, time.time_ns() // 1_000_000))
                 with db:
                     db.execute("BEGIN IMMEDIATE")
+                    row = db.execute("SELECT value FROM capture_meta WHERE key='purge_revision'").fetchone()
+                    if (row[0] if row else "0") != revision:
+                        result.errors.append("Recent data was deleted during ASR; rerun for the remaining audio.")
+                        break
                     # Another indexer may have finished while the model ran.
                     if not media.is_file() or (not force and _done(db, stored)):
                         result.skipped += 1
