@@ -276,17 +276,16 @@ class GeminiChatASRBackend(ASRBackend):
                     "content": [
                         {"type": "text", "text": prompt},
                         {
-                            "type": "input_audio",
-                            "input_audio": {
-                                "data": base64.b64encode(data).decode("ascii"),
-                                "format": "wav",
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:audio/wav;base64,{base64.b64encode(data).decode('ascii')}",
                             },
                         },
                     ],
                 }
             ],
             "temperature": 0.0,
-            "max_tokens": 1024,
+            "max_tokens": 2048,
         }
         headers = {
             "Content-Type": "application/json",

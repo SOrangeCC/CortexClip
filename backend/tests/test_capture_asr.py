@@ -161,7 +161,10 @@ def test_gemini_chat_asr_reuses_vlm_env_retries_and_writes_segments(tmp_path, mo
     assert attempts[0]["auth"] == "Bearer test-fake-key"
     assert attempts[0]["payload"]["model"] == "gemini-4-hydrogen"
     parts = attempts[0]["payload"]["messages"][0]["content"]
-    assert any(p.get("type") == "input_audio" and p["input_audio"]["format"] == "wav" for p in parts)
+    assert any(
+        p.get("type") == "image_url" and p["image_url"]["url"].startswith("data:audio/wav;base64,")
+        for p in parts
+    )
 
     with closing(sqlite3.connect(session / "memory.db")) as db:
         rows = db.execute("SELECT begin_ms, end_ms, text, language, source FROM asr_segments").fetchall()
