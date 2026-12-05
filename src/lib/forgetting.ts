@@ -23,12 +23,19 @@ export const hoursAt = (pos: number): number => {
 }
 
 // 记忆稳定性 S（小时）：显著度越高，遗忘越慢
-export const stabilityHours = (salience: number): number => 8 + 160 * salience * salience
+// 下限抬到 24h —— 原来 8h 的下限会让低显著事件（VLM 常见 0.1~0.3）在 +12 小时就衰减到 15%，
+// 到 +3 天直接归零，滑块后两档看不出任何差别。
+export const stabilityHours = (salience: number): number => 24 + 150 * salience * salience
 
-// 艾宾浩斯遗忘曲线 R = exp(-t / S)；星标突触强化后固定为 1.0
+// 长期记忆平台：艾宾浩斯曲线的渐近线约 20%，记忆衰减到平台后不再继续下降
+export const RETENTION_FLOOR = 0.18
+
+// 艾宾浩斯遗忘曲线 R = (FLOOR + (1 - FLOOR)·exp(-t / S))；星标突触强化后固定为 1.0
 export const decayedStrength = (e: MemoryEvent, hours: number): number => {
   if (e.is_starred) return 1
-  return e.base_strength * Math.exp(-hours / stabilityHours(e.salience_score))
+  const retention =
+    RETENTION_FLOOR + (1 - RETENTION_FLOOR) * Math.exp(-hours / stabilityHours(e.salience_score))
+  return e.base_strength * retention
 }
 
 export const applyForgetting = (events: MemoryEvent[], hours: number): MemoryEvent[] =>
