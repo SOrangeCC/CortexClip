@@ -69,6 +69,7 @@ class MainWindow(QMainWindow):
 
         self.project_page.projectOpened.connect(self._on_project_opened)
         self.project_page.sessionActivated.connect(self._on_session_activated)
+        self.review_page.sessionShown.connect(self.export_page.set_snapshot)
         self.settings_page.settingsSaved.connect(self._on_settings_saved)
         self.nav.setCurrentRow(0)
         self.statusBar().showMessage(tr("status_no_project"))
@@ -83,18 +84,13 @@ class MainWindow(QMainWindow):
         return project
 
     def _on_project_opened(self, project: Project) -> None:
-        self.review_page.set_project(project)
         self.export_page.set_project(project)
+        self.review_page.set_project(project)
         self.settings_page.set_project(project)
         self.statusBar().showMessage(tr("msg_opened_project", name=project.name))
 
     def _on_session_activated(self, session_id: str) -> None:
         self.review_page.show_session(session_id)
-        project = self.project_page.project
-        if project is not None:
-            snapshot = project.session(session_id)
-            if snapshot is not None:
-                self.export_page.set_snapshot(snapshot)
         self.statusBar().showMessage(tr("msg_session_selected", session=session_id))
 
     def _on_settings_saved(self) -> None:

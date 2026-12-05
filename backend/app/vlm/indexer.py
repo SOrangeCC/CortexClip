@@ -42,6 +42,7 @@ from ..capture.session_store import resolve_media_path
 from ..storage.paths import memory_db_path
 from .local_vlm import (
     EpisodicSummary,
+    MockVLMBackend,
     VLMError,
     VLMUnavailable,
     create_vlm_backend,
@@ -332,17 +333,20 @@ class EpisodicIndexStore:
         *,
         force: bool = False,
         limit: Optional[int] = None,
+        replace_mock: bool = False,
     ) -> List[Keyframe]:
-        """Non-duplicate keyframes that do not yet have an index row."""
+        """Keyframes needing an index row or a real replacement for a mock row."""
         sql = self._timeline_select()
         sql += " WHERE is_duplicate = 0 AND frame_path IS NOT NULL AND frame_path <> ''"
-        if not force:
-            sql += (
-                f" AND NOT EXISTS (SELECT 1 FROM {EPISODIC_INDEX_TABLE} e "
-                "WHERE e.event_id = timeline_events.event_id)"
-            )
-        sql += " ORDER BY timestamp_ms, event_id"
         params: List[Any] = []
+        if not force:
+            sql += (f" AND NOT EXISTS (SELECT 1 FROM {EPISODIC_INDEX_TABLE} e "
+                    "WHERE e.event_id = timeline_events.event_id")
+            if replace_mock:
+                sql += " AND e.backend <> ?"
+                params.append(MockVLMBackend.name)
+            sql += ")"
+        sql += " ORDER BY timestamp_ms, event_id"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(int(limit))
@@ -357,10 +361,13 @@ class EpisodicIndexStore:
         row = self._conn.execute(sql).fetchone()
         return int(row[0]) if row else 0
 
-    def count_indexed(self) -> int:
-        row = self._conn.execute(
-            f"SELECT COUNT(*) FROM {EPISODIC_INDEX_TABLE}"
-        ).fetchone()
+    def count_indexed(self, *, exclude_mock: bool = False) -> int:
+        sql = f"SELECT COUNT(*) FROM {EPISODIC_INDEX_TABLE}"
+        params = ()
+        if exclude_mock:
+            sql += " WHERE backend <> ?"
+            params = (MockVLMBackend.name,)
+        row = self._conn.execute(sql, params).fetchone()
         return int(row[0]) if row else 0
 
     def count_unindexed_keyframes(self) -> int:
@@ -599,9 +606,10 @@ def index_session(
     store = EpisodicIndexStore.open(db_path)
     try:
         revision = store.purge_revision()
-        keyframes = store.pending_keyframes(force=force, limit=limit)
+        replace_mock = backend_name != MockVLMBackend.name
+        keyframes = store.pending_keyframes(force=force, limit=limit, replace_mock=replace_mock)
         result.considered = len(keyframes)
-        result.skipped = 0 if force else store.count_indexed()
+        result.skipped = 0 if force else store.count_indexed(exclude_mock=replace_mock)
 
         # Phase 1 (Main thread): resolve frames and read aligned ASR from SQLite.
         work_items: List[Tuple[int, Keyframe, Path, str]] = []
@@ -718,7 +726,8 @@ def index_session(
         result.indexed = store.write_entries(entries, expected_purge_revision=revision)
         if entries and revision != store.purge_revision():
             result.warnings.append("Recent data was deleted during indexing; refresh the remaining keyframes.")
-        result.remaining = store.count_unindexed_keyframes()
+        result.remaining = (store.count_keyframes() - store.count_indexed(exclude_mock=True)
+                            if replace_mock else store.count_unindexed_keyframes())
         return result
     finally:
         store.close()

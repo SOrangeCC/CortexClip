@@ -246,10 +246,12 @@ def test_reuse_valid_raw_without_rerunning_model(tmp_path):
     """Crash between writing raw and marking done -> reuse raw, no model call."""
     root = tmp_path
     _write_candidates(root, [(100.0, 110.0)], stream_duration=1000.0)
-    # Simulate: raw written, transcript + status NOT (crash right after write_raw)
-    b = FakeASRBackend()
-    rng = build_ranges([(100.0, 110.0)], 1000.0, 60.0, 60.0, 0.0)[0]
-    t.write_raw(root, LIVE, rng.id, b.transcribe(_audio(rng)))
+    # Interrupt the real workflow after raw output is written, before normalization.
+    import pytest
+    from unittest.mock import patch
+    with patch.object(FakeASRBackend, "normalize", side_effect=KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
+            run_asr(root, LIVE, FakeASRBackend())
     # Now resume: raw exists, not done -> re-normalize from raw, model not run
     res = run_asr(root, LIVE, FakeASRBackend())
     assert res.reused_raw == 1
@@ -293,20 +295,16 @@ def test_interrupt_safety_status_consistent_after_partial(tmp_path):
     """If we process a subset and stop, status reflects exactly what's done."""
     root = tmp_path
     _write_candidates(root, [(10.0, 20.0), (500.0, 510.0)], stream_duration=1000.0)
-    # Manually process only the first range to simulate an interruption.
-    b = FakeASRBackend()
-    ranges = build_ranges([(10.0, 20.0), (500.0, 510.0)], 1000.0, 60.0, 60.0, 0.0)
-    r0 = ranges[0]
-    raw = b.transcribe(_audio(r0))
-    t.write_raw(root, LIVE, r0.id, raw)
-    for i, seg in enumerate(b.normalize(raw)):
-        t.append_transcript(root, LIVE, {
-            "range_id": r0.id, "index": i,
-            "start": round(r0.start + seg["start"], 3),
-            "end": round(r0.start + seg["end"], 3),
-            "text": seg["text"],
-        })
-    t.write_status(root, LIVE, {r0.id: {"status": "done"}})
+    import pytest
+
+    class StopAfterFirst(FakeASRBackend):
+        def transcribe(self, audio):
+            if audio.range_id == "r0001":
+                raise KeyboardInterrupt
+            return super().transcribe(audio)
+
+    with pytest.raises(KeyboardInterrupt):
+        run_asr(root, LIVE, StopAfterFirst())
     # Resume: only the untouched range is transcribed
     res = run_asr(root, LIVE, FakeASRBackend())
     assert res.skipped_done == 1
@@ -329,11 +327,6 @@ def test_empty_candidates_no_ranges(tmp_path):
     assert res.transcribed == 0
     assert t.read_ranges(root, LIVE) == []
     assert t.read_transcripts(root, LIVE) == []
-
-
-def _audio(rng):
-    from app.asr.backend import AudioRef
-    return AudioRef(source="x", start=rng.start, end=rng.end)
 
 
 if __name__ == "__main__":

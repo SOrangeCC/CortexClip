@@ -100,6 +100,7 @@ class ProjectPage(QWidget):
             return
         self._project.refresh()
         self._populate()
+        self.projectOpened.emit(self._project)
 
     def _populate(self) -> None:
         if self._project is None:
@@ -117,6 +118,8 @@ class ProjectPage(QWidget):
 
 class ReviewPage(QWidget):
     """One session at a time: player, timeline, candidate windows, review file."""
+
+    sessionShown = Signal(object)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -181,6 +184,7 @@ class ReviewPage(QWidget):
             self.show_session(self.session_combo.currentText())
         else:
             self._snapshot = None
+            self._package = None
             self.table.set_candidates([])
             self.timeline.set_session(0.0, [])
             self.status.setText(tr("no_session_data"))
@@ -190,6 +194,11 @@ class ReviewPage(QWidget):
             return
         snapshot = self._project.session(session_id)
         if snapshot is None:
+            return
+        if self.session_combo.currentText() != session_id:
+            index = self.session_combo.findText(session_id)
+            if index >= 0:
+                self.session_combo.setCurrentIndex(index)
             return
         self._snapshot = snapshot
         self._package = None
@@ -206,6 +215,7 @@ class ReviewPage(QWidget):
             tr("review_summary", candidates=snapshot.candidate_count,
                clips=snapshot.clip_count, status=snapshot.status)
         )
+        self.sessionShown.emit(snapshot)
 
     def _review_statuses(self, snapshot: SessionSnapshot) -> Dict[str, str]:
         if snapshot.review_path is None:
@@ -231,18 +241,22 @@ class ReviewPage(QWidget):
             self.status.setText(tr("msg_no_candidates"))
             return
         transcript = self._snapshot.directory / "transcripts.jsonl"
-        package = prepare_review(
-            candidates,
-            review_path(self._project.root, self._snapshot.session_id).parent,
-            transcripts_path=transcript if transcript.exists() else None,
-            source_duration=self._snapshot.duration,
-        )
-        self._package = package
-        self.status.setText(tr("msg_review_prepared", path=package.path))
+        target = self._snapshot.review_path or review_path(self._project.root, self._snapshot.session_id)
+        try:
+            package = prepare_review(
+                candidates, target.parent,
+                transcripts_path=transcript if transcript.exists() else None,
+                source_duration=self._snapshot.duration,
+            )
+        except (OSError, ValueError) as error:
+            self.status.setText(tr("msg_cannot_save_review", error=error))
+            return
+        self._snapshot.review_path = package.path
         self.show_session(self._snapshot.session_id)
+        self.status.setText(tr("msg_review_prepared", path=package.path))
 
     def _save(self) -> None:
-        if self._package is None:
+        if self._package is None or self._snapshot is None:
             self.status.setText(tr("msg_no_review_package"))
             return
         try:
@@ -250,6 +264,7 @@ class ReviewPage(QWidget):
         except Exception as error:
             self.status.setText(tr("msg_cannot_save_review", error=error))
             return
+        self.show_session(self._snapshot.session_id)
         self.status.setText(tr("msg_saved_to", path=path))
 
 
@@ -276,12 +291,11 @@ class ExportPage(QWidget):
 
     def set_project(self, project: Project) -> None:
         if project.sessions:
-            self.show_session(project.sessions[0].session_id)
-
-    def show_session(self, session_id: str) -> None:
-        # The page is refreshed by MainWindow with the current project.
-        self.session_label.setText(tr("export_session", session=session_id))
-        self.plan.setRowCount(0)
+            self.set_snapshot(project.sessions[0])
+        else:
+            self.session_label.setText(tr("no_session_data"))
+            self.plan.setRowCount(0)
+            self.note.setText(tr("msg_no_review_package"))
 
     def set_snapshot(self, snapshot: SessionSnapshot) -> None:
         self.session_label.setText(tr("export_session", session=snapshot.session_id))

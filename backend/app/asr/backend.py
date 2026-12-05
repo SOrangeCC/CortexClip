@@ -28,6 +28,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Union
 
 # A segment of normalized text. ``start``/``end`` are range-relative seconds.
@@ -47,6 +48,7 @@ class AudioRef:
     source: str
     start: float
     end: float
+    range_id: str = ""
 
 
 class ASRBackend(ABC):
@@ -59,6 +61,14 @@ class ASRBackend(ABC):
 
     #: short stable identifier, e.g. "fake", "qwen3-asr"
     name: str = "abstract"
+
+    def cache_parameters(self) -> dict:
+        """Settings affecting recognition, recorded in a range checkpoint."""
+        return {"backend": self.name}
+
+    def range_wav_path(self, range_id: str) -> Path | None:
+        """WAV consumed by this backend, if it uses extracted range audio."""
+        return None
 
     @abstractmethod
     def transcribe(self, audio: AudioRef) -> dict:

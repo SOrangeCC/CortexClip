@@ -111,8 +111,12 @@ class ReferenceWavBackend(ASRBackend):
             }
         return self._index_cache
 
-    def _wav_path(self, range_id: str) -> Path:
+    def range_wav_path(self, range_id: str) -> Path:
         return self._audio_dir / f"{range_id}.wav"
+
+    def cache_parameters(self) -> dict:
+        return {**super().cache_parameters(), "frame_ms": self._frame_ms,
+                "threshold": self._energy_threshold, "min_segment_ms": self._min_segment_ms}
 
     def _resolve_range_id(self, audio_ref: AudioRef) -> str:
         """Map an ``AudioRef`` (no id) to the range id of its WAV file."""
@@ -181,8 +185,8 @@ class ReferenceWavBackend(ASRBackend):
     # --- ASRBackend contract ---------------------------------------------
     def transcribe(self, audio_ref: AudioRef) -> dict:
         """Decode the range's extracted WAV and emit the native raw output."""
-        rid = self._resolve_range_id(audio_ref)
-        wav_path = self._wav_path(rid)
+        rid = audio_ref.range_id or self._resolve_range_id(audio_ref)
+        wav_path = self.range_wav_path(rid)
         if not wav_path.exists():
             raise FileNotFoundError(f"missing extracted WAV for range {rid}: {wav_path}")
         loaded = wav.load_wav(wav_path)

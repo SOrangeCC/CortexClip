@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from app.candidates import write_candidates  # noqa: E402
 from app.gui.qt.main_window import PAGE_NAMES, MainWindow  # noqa: E402
+from app.review import set_decision  # noqa: E402
 from app.session.manifest import MANIFEST_NAME, Segment, SessionManifest  # noqa: E402
 from app.storage.paths import processed_dir  # noqa: E402
 
@@ -57,4 +58,11 @@ def test_open_project_and_render_candidates(qt_app, project_root):
     window._on_session_activated("s1")
     assert window.review_page.table.rowCount() == 1
     assert window.review_page.session_combo.currentText() == "s1"
+    window.review_page.prepare_button.click()
+    assert project.session("s1").review_path.is_file()
+    assert window.review_page._package is not None
+    package = window.review_page._package
+    set_decision(package, package.items[0].candidate_id, status="selected", priority=1)
+    window.review_page.save_button.click()
+    assert window.export_page.plan.rowCount() == 1
     window.close()

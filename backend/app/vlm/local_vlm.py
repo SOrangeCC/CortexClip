@@ -1163,6 +1163,16 @@ _TRANSFORMERS_ALIASES = frozenset({
 _MOCK_ALIASES = frozenset({"mock", "fake", "offline"})
 
 
+def configured_vlm_backend() -> str | None:
+    """Return the explicit mode or enable auto mode for a model, endpoint or key."""
+    if mode := (os.environ.get(BACKEND_ENV_VAR) or "").strip():
+        return mode
+    config_keys = (MODEL_ENV_VAR, API_KEY_ENV_VAR, *ENDPOINT_ENV_VARS)
+    if any((os.environ.get(key) or "").strip() for key in config_keys):
+        return "auto"
+    return None
+
+
 def create_vlm_backend(
     *,
     mock: bool = False,

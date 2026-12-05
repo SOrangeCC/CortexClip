@@ -186,7 +186,7 @@ def test_backend_rejects_non16bit_wav(tmp_path):
 def _stub_transcribe(self, audio_ref):
     """Model-free stand-in with the exact same raw-dict shape as transcribe."""
     rid = self._resolve_range_id(audio_ref)
-    loaded = wavmod.load_wav(self._wav_path(rid))
+    loaded = wavmod.load_wav(self.range_wav_path(rid))
     end_ms = max(0, int(round(loaded.duration * 1000.0)))
     return {
         "backend": self.name,

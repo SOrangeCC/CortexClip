@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -138,11 +139,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("asr-session", help="transcribe captured audio into memory.db")
     p.add_argument("session_id")
-    p.add_argument("--backend", choices=("fake", "whisper", "openai", "qwen3"), default="fake")
+    p.add_argument("--backend", choices=("fake", "whisper", "openai", "qwen3"),
+                   help="override CORTEX_ASR_BACKEND (local model: whisper; no configuration: fake)")
     p.add_argument("--model", default=None, help="local model path or ASR server model name")
     p.add_argument("--endpoint", default=None, help="OpenAI-compatible ASR base URL")
-    p.add_argument("--ffmpeg", default="ffmpeg")
-    p.add_argument("--ffprobe", default="ffprobe")
+    p.add_argument("--ffmpeg", default=os.environ.get("CORTEX_FFMPEG") or "ffmpeg")
+    p.add_argument("--ffprobe", default=os.environ.get("CORTEX_FFPROBE") or "ffprobe")
     p.add_argument("--force", action="store_true", help="refresh existing transcripts")
 
     p = sub.add_parser(
@@ -364,17 +366,18 @@ def _apply_review(args: argparse.Namespace) -> int:
 
 def _asr_session(args: argparse.Namespace) -> int:
     from ..asr.capture_asr import run_asr_for_capture
-    from ..asr.capture_backends import create_capture_asr_backend
+    from ..asr.capture_backends import configured_capture_asr_backend, create_capture_asr_backend
 
+    name = args.backend or configured_capture_asr_backend() or ("whisper" if args.model else "fake")
     backend = create_capture_asr_backend(
-        args.backend, args.root, args.session_id, model=args.model,
+        name, args.root, args.session_id, model=args.model,
         endpoint=args.endpoint, ffmpeg=args.ffmpeg,
     )
     result = run_asr_for_capture(
         args.root, args.session_id, backend, force=args.force, ffprobe=args.ffprobe,
     )
     _print(result.to_dict())
-    return EXIT_FAILED if result.errors and not (result.processed or result.skipped) else EXIT_OK
+    return EXIT_FAILED if result.errors else EXIT_OK
 
 
 def _index_session(args: argparse.Namespace) -> int:

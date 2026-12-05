@@ -18,9 +18,8 @@ Everything lives under the same per-live processed dir M1/M2 already use
                             resume: completed ranges are skipped, failed ones
                             retried, and a valid raw output is reused.
 
-Writes go through :mod:`app.storage.fsutil` (atomic replace) and JSONL appends
-flush + fsync, so an interruption never leaves a half-written artifact that a
-later run would misinterpret.
+The runner replaces the normalized transcript atomically after each completed
+range. The append helper is also available for callers writing individual rows.
 """
 
 from __future__ import annotations
@@ -107,7 +106,7 @@ def read_raw(root: Path, session_id: str, range_id: str) -> dict:
     return fsutil.read_json_dict(p)
 
 
-# --- normalized transcripts (append-only JSONL) ----------------------------
+# --- normalized transcripts (JSONL) ----------------------------------------
 class _JsonlHandle:
     """Tiny append + fsync wrapper for a JSONL file (mirrors M1's store)."""
 
@@ -178,6 +177,11 @@ def read_transcripts(root: Path, session_id: str) -> List[Dict[str, Any]]:
             except json.JSONDecodeError:
                 continue
     return out
+
+
+def write_transcripts(root: Path, session_id: str, rows: List[Dict[str, Any]]) -> None:
+    text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+    fsutil.atomic_write_text(transcripts_path(root, session_id), text)
 
 
 # --- per-range status (resume state) --------------------------------------

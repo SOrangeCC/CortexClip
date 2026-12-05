@@ -206,7 +206,7 @@ python -m app.cli.main --root . cut-clips --session-id s1 --video media/take-01.
 
 # Build ASR ranges and transcribe with the deterministic fake backend
 python -m app.cli.main --root . build-asr-ranges --session-id s1
-python -m app.cli.main --root . transcribe --session-id s1 --asr-backend fake
+python -m app.cli.main --root . transcribe --session-id s1 --backend fake
 
 # Create a human review package, edit it, then apply the decisions
 python -m app.cli.main --root . prepare-review --session-id s1

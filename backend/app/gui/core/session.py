@@ -17,8 +17,7 @@ from ...pipeline import pipeline_status_path, read_state
 from ...session.manifest import MANIFEST_NAME, SessionManifest, load_manifest
 from ...session.timeline import SessionTimeline, timeline_of
 from ...storage.paths import processed_dir
-
-REVIEW_JSON = "review.json"
+from .review_store import review_path
 
 
 @dataclass
@@ -95,8 +94,9 @@ def load_session(root: Path, session_id: str) -> SessionSnapshot:
             snapshot.errors.append(f"clips: {error}")
 
     snapshot.pipeline = read_state(pipeline_status_path(root, session_id))
-    review = directory / REVIEW_JSON
-    snapshot.review_path = review if review.exists() else None
+    review = review_path(root, session_id)
+    legacy_review = directory / review.name
+    snapshot.review_path = next((p for p in (review, legacy_review) if p.is_file()), None)
     return snapshot
 
 

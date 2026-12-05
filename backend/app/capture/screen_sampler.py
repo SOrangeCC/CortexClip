@@ -358,6 +358,7 @@ class ScreenSampler:
         self._monotonic = monotonic
         self._sleep = sleep
         self._sequence = int(sequence_start)
+        self.ticks = 0
         self._previous: Optional[FrameFingerprint] = None
 
     def capture(self) -> Optional[FrameSample]:
@@ -417,17 +418,17 @@ class ScreenSampler:
             raise ValueError("duration_seconds must not be negative")
 
         started = self._monotonic()
-        ticks = 0
+        self.ticks = 0
         while True:
             if stop_event is not None and stop_event.is_set():
                 break
             if self._monotonic() - started >= duration:
                 break
             sample = self.capture()
+            self.ticks += 1
             if sample is not None:
                 sink(sample)
-            ticks += 1
-            deadline = started + ticks * self.interval_seconds
+            deadline = started + self.ticks * self.interval_seconds
             delay = min(deadline, started + duration) - self._monotonic()
             if delay > 0:
                 if stop_event is not None:
@@ -435,4 +436,4 @@ class ScreenSampler:
                         break
                 else:
                     self._sleep(delay)
-        return ticks
+        return self.ticks

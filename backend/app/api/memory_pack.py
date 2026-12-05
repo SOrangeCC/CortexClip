@@ -67,12 +67,49 @@ def export_memory_pack(root: Path, reader: SessionReader, *, ffmpeg: str) -> dic
     return dict(path=str(output), events=len(events), clips=len(clips), warning=warning)
 
 
+def _clip_audio(chunks: list[tuple[int, Path]], start_ms: int, duration: int,
+                ffmpeg: str) -> tuple[bytearray | None, list[str]]:
+    """Place decoded stereo samples at their recorded offsets, keeping gaps silent."""
+    end_ms = start_ms + duration * 1000
+    # 48 stereo sample frames per millisecond, with 16-bit samples.
+    bytes_per_ms = 48 * 2 * 2
+    pcm = None
+    warnings = []
+    for i, (chunk_ms, path) in enumerate(chunks):
+        if chunk_ms >= end_ms:
+            break
+        next_ms = chunks[i + 1][0] if i + 1 < len(chunks) else end_ms
+        begin = max(start_ms, chunk_ms)
+        end = min(end_ms, next_ms)
+        if end <= begin:
+            continue
+        # The media EOF can precede the next chunk after a pause or a device outage.
+        args = [ffmpeg, "-nostdin", "-v", "error", "-ss", str((begin - chunk_ms) / 1000),
+                "-i", str(path), "-t", str((end - begin) / 1000), "-vn",
+                "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
+        try:
+            result = subprocess.run(args, capture_output=True, check=True,
+                                    timeout=60, creationflags=_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError):
+            warnings.append(f"Could not decode audio chunk {path.name}")
+            continue
+        samples = result.stdout[:(end - begin) * bytes_per_ms]
+        if samples:
+            if pcm is None:
+                pcm = bytearray(duration * 1000 * bytes_per_ms)
+            offset = (begin - start_ms) * bytes_per_ms
+            pcm[offset:offset + len(samples)] = samples
+    return pcm, warnings
+
+
 def _clips(work: Path, session_id: str, rows, events, frames, audio, ffmpeg: str) -> tuple[list[Path], str]:
     executable = shutil.which(ffmpeg)
     if not rows or not executable:
         return [], "FFmpeg unavailable" if rows else ""
     chosen = sorted(zip(rows, events), key=lambda pair: pair[1]["salience_score"], reverse=True)[:10]
+    chunks = sorted((start, path) for path in audio if (start := chunk_start(path)) is not None)
     clips = []
+    warnings = []
     try:
         for row, event in chosen:
             frame = frames[event["event_id"]]
@@ -81,22 +118,16 @@ def _clips(work: Path, session_id: str, rows, events, frames, audio, ffmpeg: str
             duration = min(12, event["duration"])
             source = work / "source.mp4"
             inputs = [executable, "-nostdin", "-y", "-loglevel", "error", "-loop", "1", "-i", str(frame)]
-            timestamp = row["timestamp_ms"]
-            sound = next((p for p in reversed(audio) if chunk_start(p) is not None
-                          and 0 <= timestamp - chunk_start(p) <= 30_000), None)
+            pcm, audio_warnings = _clip_audio(chunks, row["timestamp_ms"], duration, executable)
+            warnings.extend(audio_warnings)
             audio_args = []
-            if sound:
-                offset = (timestamp - chunk_start(sound)) / 1000
-                audio_args = ["-ss", str(offset), "-i", str(sound), "-map", "0:v:0", "-map", "1:a:0",
-                              "-af", "apad", "-c:a", "aac"]
+            if pcm is not None:
+                audio_args = ["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", "pipe:0",
+                              "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac"]
             output_options = ["-t", str(duration), "-vf", "scale=640:-2", "-c:v", "libx264",
                               "-pix_fmt", "yuv420p", str(source)]
-            proc = subprocess.run([*inputs, *audio_args, *output_options], capture_output=True,
-                                  timeout=60, creationflags=_NO_WINDOW)
-            if proc.returncode and sound:
-                proc = subprocess.run([*inputs, *output_options], capture_output=True,
-                                      timeout=60, creationflags=_NO_WINDOW)
-            proc.check_returncode()
+            subprocess.run([*inputs, *audio_args, *output_options], input=pcm, capture_output=True,
+                           check=True, timeout=60, creationflags=_NO_WINDOW)
             write_candidates(work, session_id, dict(candidates=[
                 dict(start=0, end=duration, score=event["salience_score"]),
             ]))
@@ -114,5 +145,5 @@ def _clips(work: Path, session_id: str, rows, events, frames, audio, ffmpeg: str
             clip.replace(destination)
             clips.append(destination)
     except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
-        return clips, f"Some clips could not be generated: {exc}"
-    return clips, ""
+        warnings.append(f"Some clips could not be generated: {exc}")
+    return clips, "; ".join(dict.fromkeys(warnings))

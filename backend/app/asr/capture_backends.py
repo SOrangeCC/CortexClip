@@ -155,6 +155,12 @@ class CaptureQwenBackend(Qwen3ASRBackend):
             return self.transcribe_wav(wav, audio)
 
 
+def configured_capture_asr_backend() -> str | None:
+    return os.environ.get("CORTEX_ASR_BACKEND") or (
+        "whisper" if os.environ.get("CORTEX_ASR_MODEL") else None
+    )
+
+
 def create_capture_asr_backend(name: str, root: Path, session_id: str, *,
                                model: str | None = None, endpoint: str | None = None,
                                ffmpeg: str = "ffmpeg"):

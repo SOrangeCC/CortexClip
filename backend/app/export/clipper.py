@@ -16,14 +16,12 @@ import json
 import logging
 import subprocess
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ..review import Candidate, ReviewPackage
 from ..session.manifest import load_manifest
-from ..session.timeline import SessionTimeline, timeline_of
-from ..storage import fsutil
+from ..session.timeline import SegmentWindow, SessionTimeline, timeline_of
 
 logger = logging.getLogger(__name__)
 
@@ -169,40 +167,25 @@ def _map_session_range_to_segments(
 
     Returns empty list if the range falls entirely outside recorded media or in a gap.
     """
-    if start_sec >= end_sec:
-        return []
-
-    sources: List[Tuple[Path, float, float]] = []
-
-    # Find all segments that overlap with [start_sec, end_sec)
-    overlapping = [
-        w for w in timeline.windows
-        if w.start < end_sec and w.end > start_sec
+    return [
+        (timeline.folder / window.path, start - window.start, end - window.start)
+        for window, start, end in _recorded_spans(timeline, start_sec, end_sec)
     ]
 
-    if not overlapping:
-        return []
 
-    for window in sorted(overlapping, key=lambda w: w.index):
-        # Clip the range to this segment's bounds
-        seg_start = max(start_sec, window.start)
-        seg_end = min(end_sec, window.end)
-
-        # Convert to local segment time
-        local_start = seg_start - window.start
-        local_end = seg_end - window.start
-
-        # Resolve segment path relative to manifest folder
-        manifest_folder = timeline.folder
-        seg_path = manifest_folder / window.path
-
-        if not seg_path.exists():
-            logger.warning("segment file missing: %s", seg_path)
+def _recorded_spans(
+    timeline: SessionTimeline, start_sec: float, end_sec: float,
+) -> Iterator[Tuple[SegmentWindow, float, float]]:
+    """Yield the session intervals that actually appear in the exported clip, in order."""
+    for window in timeline.windows:
+        start = max(start_sec, window.start)
+        end = min(end_sec, window.end)
+        if start >= end:
             continue
-
-        sources.append((seg_path, local_start, local_end))
-
-    return sources
+        if not (timeline.folder / window.path).is_file():
+            logger.warning("segment file missing: %s", timeline.folder / window.path)
+            continue
+        yield window, start, end
 
 
 def generate_srt(
@@ -250,21 +233,19 @@ def generate_srt(
         if end_sec <= start_sec:
             continue
 
-        # A clip with no media under it has nothing to speak over.
-        if not _map_session_range_to_segments(timeline, start_sec, end_sec):
-            continue
-
         cues = []
-        for row in rows:
-            start = max(row["start"], start_sec)
-            end = min(row["end"], end_sec)
-            if end <= start:
-                continue
-            cues.append({
-                "start": round(start - start_sec, 3),
-                "end": round(end - start_sec, 3),
-                "text": row["text"],
-            })
+        clip_offset = 0.0
+        for _, span_start, span_end in _recorded_spans(timeline, start_sec, end_sec):
+            for row in rows:
+                start = max(row["start"], span_start)
+                end = min(row["end"], span_end)
+                if start < end:
+                    cues.append({
+                        "start": round(clip_offset + start - span_start, 3),
+                        "end": round(clip_offset + end - span_start, 3),
+                        "text": row["text"],
+                    })
+            clip_offset += span_end - span_start
         if not cues:
             continue
 
@@ -348,12 +329,9 @@ def _write_srt_file(
 
 def _format_srt_time(seconds: float) -> str:
     """Format seconds as SRT timestamp: HH:MM:SS,mmm"""
-    if seconds < 0:
-        seconds = 0.0
-    td = timedelta(seconds=seconds)
-    hours, remainder = divmod(int(td.total_seconds()), 3600)
+    total_seconds, millis = divmod(max(0, round(seconds * 1000)), 1000)
+    hours, remainder = divmod(total_seconds, 3600)
     minutes, secs = divmod(remainder, 60)
-    millis = int((seconds - int(seconds)) * 1000)
     return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
 
 

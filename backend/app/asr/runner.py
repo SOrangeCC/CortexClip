@@ -1,7 +1,7 @@
 """Run the candidate-driven ASR pipeline.
 
 Wires: read a session's candidates -> build ASR ranges (persisted) -> for each
-range, transcribe (or reuse a saved raw output) -> normalize -> append to the
+range, transcribe (or reuse a saved raw output) -> normalize -> update the
 normalized transcript -> record per-range status.
 
 This module is the only place that knows about resume semantics; the individual
@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 
 from ..candidates import candidate_windows, read_candidates, stream_duration
 from ..storage import fsutil
-from . import transcript
+from . import audio, transcript
 from .backend import ASRBackend, AudioRef
 from .ranges import (
     DEFAULT_CONTEXT_AFTER,
@@ -83,6 +83,14 @@ def run_asr(
         interruption always leaves a consistent, resumable state.
     """
     root = Path(root)
+    with fsutil.advisory_lock(transcript.status_path(root, session_id)):
+        return _run_locked(root, session_id, backend, context_before, context_after,
+                           merge_gap, audio_source, force)
+
+
+def _run_locked(root: Path, session_id: str, backend: ASRBackend,
+                context_before: float, context_after: float, merge_gap: float,
+                audio_source: Optional[str], force: bool) -> ASRRunResult:
     intervals, stream_end = _candidate_intervals(root, session_id)
     source = audio_source if audio_source is not None else f"processed/{session_id}"
 
@@ -105,24 +113,58 @@ def run_asr(
         },
     )
 
-    if force:
-        _truncate_transcript(root, session_id)
-        status: Dict[str, Dict[str, Any]] = {}
-        in_transcript = set()
-    else:
-        status = transcript.read_status(root, session_id)
-        in_transcript = transcript.transcript_range_ids(root, session_id)
+    source_key = audio.source_identity(source)
+    parameters = backend.cache_parameters()
+    extracted = audio.read_audio_status(root, session_id)
+    identities = {}
+    invalid_audio = set()
+    for r in ranges:
+        identity = {"start": r.start, "end": r.end, "source": source_key, **parameters}
+        wav = backend.range_wav_path(r.id)
+        if wav is not None:
+            identity["wav"] = audio.source_identity(str(wav))
+            entry = extracted.get(r.id)
+            if entry is not None and wav == audio.audio_path(root, session_id, r.id):
+                if (entry.get("status") != "done" or entry.get("start") != round(r.start, 3)
+                        or entry.get("end") != round(r.end, 3)
+                        or (audio_source and Path(source).is_file()
+                            and entry.get("source") != source_key)):
+                    invalid_audio.add(r.id)
+        identities[r.id] = identity
 
+    previous = transcript.read_status(root, session_id)
+    status = {rid: entry for rid, entry in previous.items()
+              if not force and rid in identities and rid not in invalid_audio
+              and entry.get("input") == identities[rid]}
+    for path in transcript.raw_dir(root, session_id).glob("r*.json"):
+        if path.stem not in status:
+            path.unlink()
+    old_rows = transcript.read_transcripts(root, session_id)
+    counts: Dict[str, int] = {}
+    for row in old_rows:
+        rid = row.get("range_id")
+        counts[rid] = counts.get(rid, 0) + 1
+    completed = {
+        rid for rid, entry in status.items()
+        if entry.get("status") == "done" and entry.get("segments") == counts.get(rid, 0)
+        and transcript.raw_path(root, session_id, rid).is_file()
+    }
+    rows = [row for row in old_rows if row.get("range_id") in completed]
+    if rows != old_rows:
+        transcript.write_transcripts(root, session_id, rows)
+    if status != previous:
+        transcript.write_status(root, session_id, status)
     result = ASRRunResult(session_id=session_id, range_count=len(ranges))
 
     for r in ranges:
-        if not force and status.get(r.id, {}).get("status") == "done":
+        checkpoint = status.get(r.id, {})
+        if r.id in completed:
             result.skipped_done += 1
             continue
 
-        # A valid raw output can be re-normalized without re-running the model.
+        raw_path = transcript.raw_path(root, session_id, r.id)
         raw: Optional[dict] = None
-        if not force and transcript.raw_path(root, session_id, r.id).exists():
+        if checkpoint.get("input") == identities[r.id] and raw_path.exists():
             try:
                 maybe = transcript.read_raw(root, session_id, r.id)
                 if isinstance(maybe, dict):
@@ -131,44 +173,38 @@ def run_asr(
             except (ValueError, OSError):
                 raw = None  # corrupt raw -> fall through and re-run
 
-        if raw is None:
-            try:
+        status[r.id] = {"status": "pending", "input": identities[r.id], "backend": backend.name}
+        transcript.write_status(root, session_id, status)
+        try:
+            if r.id in invalid_audio:
+                raise ValueError(f"{r.id}: extracted WAV does not match the requested input; rerun extract-asr-audio")
+            if raw is None:
                 raw = backend.transcribe(
-                    AudioRef(source=source, start=r.start, end=r.end)
+                    AudioRef(source=source, start=r.start, end=r.end, range_id=r.id)
                 )
                 transcript.write_raw(root, session_id, r.id, raw)
                 result.transcribed += 1
-            except Exception as e:  # per-range failure -> record, keep going
-                status[r.id] = {"status": "error", "error": repr(e)}
-                transcript.write_status(root, session_id, status)
-                result.failed += 1
-                result.errors.append(f"{r.id}: {e!r}")
-                continue
+            normalized = [
+                {"range_id": r.id, "index": i, "text": seg.get("text", ""),
+                 "start": round(r.start + float(seg.get("start", 0.0)), 3),
+                 "end": round(r.start + float(seg.get("end", 0.0)), 3)}
+                for i, seg in enumerate(backend.normalize(raw))
+            ]
+        except Exception as exc:
+            # A normalization error can signal corrupt or incompatible raw data.
+            # Retry recognition on the next run instead of reusing the same failure.
+            raw_path.unlink(missing_ok=True)
+            status[r.id].update(status="error", error=repr(exc))
+            transcript.write_status(root, session_id, status)
+            result.failed += 1
+            result.errors.append(f"{r.id}: {exc!r}")
+            continue
 
-        # Normalize (cheap, deterministic) and append if this range is new.
-        if r.id not in in_transcript:
-            for i, seg in enumerate(backend.normalize(raw)):
-                seg_abs = {
-                    "range_id": r.id,
-                    "index": i,
-                    "start": round(r.start + float(seg.get("start", 0.0)), 3),
-                    "end": round(r.start + float(seg.get("end", 0.0)), 3),
-                    "text": seg.get("text", ""),
-                }
-                transcript.append_transcript(root, session_id, seg_abs)
-                in_transcript.add(r.id)
-
-        status[r.id] = {
-            "status": "done",
-            "backend": backend.name,
-            "raw": transcript.raw_path(root, session_id, r.id).name,
-        }
+        rows = [row for row in rows if row["range_id"] != r.id] + normalized
+        rows.sort(key=lambda row: (row["start"], row["end"], row["range_id"], row["index"]))
+        transcript.write_transcripts(root, session_id, rows)
+        status[r.id].update(status="done", segments=len(normalized), raw=raw_path.name)
         transcript.write_status(root, session_id, status)
 
-    result.transcript_segments = len(transcript.read_transcripts(root, session_id))
+    result.transcript_segments = len(rows)
     return result
-
-
-def _truncate_transcript(root: Path, session_id: str) -> None:
-    """Start a fresh (empty) transcript file atomically (used by force)."""
-    fsutil.atomic_write_text(transcript.transcripts_path(root, session_id), "")

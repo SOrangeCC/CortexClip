@@ -68,6 +68,14 @@ def audio_status_path(root: Path, session_id: str) -> Path:
     return processed_dir(root, session_id) / AUDIO_STATUS_FILE
 
 
+def source_identity(source: str) -> dict:
+    path = Path(source)
+    if path.is_file():
+        stat = path.stat()
+        return {"path": str(path.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    return {"path": str(source)}
+
+
 # --- per-range status (resume state) ----------------------------------------
 def read_audio_status(root: Path, session_id: str) -> Dict[str, Dict[str, Any]]:
     """Return ``{range_id: {status, ...}}``; ``{}`` if no status file yet.
@@ -307,6 +315,12 @@ def run_extract_audio(
         interruption always leaves a consistent, resumable state.
     """
     root = Path(root)
+    with fsutil.advisory_lock(transcript.status_path(root, session_id)):
+        return _extract_locked(root, session_id, video, force, sample_rate, channels, fmt, extractor)
+
+
+def _extract_locked(root: Path, session_id: str, video: str, force: bool, sample_rate: int,
+                    channels: int, fmt: str, extractor: Optional[Extractor]) -> ExtractResult:
     if fmt not in SUPPORTED_FORMATS:
         raise ValueError(f"unsupported audio format {fmt!r}; expected one of {SUPPORTED_FORMATS}")
 
@@ -316,6 +330,11 @@ def run_extract_audio(
         range_count=len(ranges),
         audio_dir=str(audio_dir(root, session_id)),
     )
+    active = {r.id for r in ranges}
+    previous = read_audio_status(root, session_id)
+    for wav in audio_dir(root, session_id).glob("r*.wav"):
+        if wav.stem in previous and wav.stem not in active:
+            wav.unlink()
     if not ranges:
         # Nothing to do; still (re)write an empty status for consistency.
         if force:
@@ -338,8 +357,11 @@ def run_extract_audio(
         _remove_audio_files(root, session_id)
         status: Dict[str, Dict[str, Any]] = {}
     else:
-        status = read_audio_status(root, session_id)
+        status = {rid: entry for rid, entry in previous.items() if rid in active}
+        if status != previous:
+            write_audio_status(root, session_id, status)
 
+    source = source_identity(video)
     for r in ranges:
         out = audio_path(root, session_id, r.id, fmt)
 
@@ -353,12 +375,18 @@ def run_extract_audio(
             continue
 
         # Resume: skip only if status says done AND the file is genuinely valid.
-        if not force and status.get(r.id, {}).get("status") == "done":
+        identity = {"start": round(r.start, 3), "end": round(r.end, 3), "source": source,
+                    "sample_rate": int(sample_rate), "channels": int(channels), "format": fmt}
+        entry = status.get(r.id, {})
+        if (not force and entry.get("status") == "done"
+                and all(entry.get(key) == value for key, value in identity.items())):
             if out.exists() and _is_valid_wav(out, sample_rate, channels):
                 result.skipped_done += 1
                 continue
             # else: status lies (missing/invalid file) -> fall through & re-extract.
 
+        status[r.id] = {"status": "pending", **identity}
+        write_audio_status(root, session_id, status)
         try:
             extract_fn(r, out)
             result.extracted += 1
@@ -378,12 +406,8 @@ def run_extract_audio(
         status[r.id] = {
             "status": "done",
             "file": out.name,
-            "start": round(r.start, 3),
-            "end": round(r.end, 3),
+            **identity,
             "duration": round(r.end - r.start, 3),
-            "sample_rate": int(sample_rate),
-            "channels": int(channels),
-            "format": fmt,
         }
         write_audio_status(root, session_id, status)
 

@@ -323,14 +323,14 @@ def test_interrupt_safety_partial_then_resume(tmp_path: Path):
     """Process first range manually, then resume -> only untouched range extracted."""
     _write_asr_ranges(tmp_path, [("r0000", 10.0, 20.0), ("r0001", 50.0, 60.0)])
 
-    # Manually "complete" r0000 to simulate an interruption after one range.
-    out0 = audio.audio_path(tmp_path, LIVE, "r0000")
-    _stub_extractor_ok(
-        ASRRange(id="r0000", start=10.0, end=20.0), out0
-    )
-    audio.write_audio_status(tmp_path, LIVE, {
-        "r0000": {"status": "done", "file": "r0000.wav"},
-    })
+    def stop_after_first(r, path):
+        if r.id == "r0001":
+            raise KeyboardInterrupt
+        _stub_extractor_ok(r, path)
+
+    import pytest
+    with pytest.raises(KeyboardInterrupt):
+        audio.run_extract_audio(tmp_path, LIVE, video="ignored.mp4", extractor=stop_after_first)
     # Resume: only r0001 is extracted.
     res = audio.run_extract_audio(
         tmp_path, LIVE, video="ignored.mp4", extractor=_stub_extractor_ok,

@@ -15,13 +15,12 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .asr.capture_backends import OpenAICompatASRBackend
+from .asr.capture_backends import OpenAICompatASRBackend, configured_capture_asr_backend
 from .asr.device import ASRDeviceUnavailable
 from .capture.audio_recorder import AudioInputSpec, build_segment_args, resolve_input_specs
 from .capture.screen_sampler import MssGrabber, ensure_screen_backend
 from .vlm.local_vlm import (
-    BACKEND_ENV_VAR,
-    ENDPOINT_ENV_VARS,
+    configured_vlm_backend,
     OpenAICompatVLMBackend,
     TransformersVLMBackend,
     VLMUnavailable,
@@ -174,7 +173,7 @@ def _model_endpoint(endpoint: str, model: str, key: str | None, probe: bool) -> 
 
 def _asr(ffmpeg: str | None, ffprobe: str | None, probe: bool) -> dict:
     model = os.environ.get("CORTEX_ASR_MODEL", "")
-    mode = os.environ.get("CORTEX_ASR_BACKEND") or ("whisper" if model else "")
+    mode = configured_capture_asr_backend()
     if not mode:
         return _check("degraded", "Speech recognition is disabled; set CORTEX_ASR_MODEL for Whisper CPU.")
     if mode == "fake":
@@ -200,8 +199,8 @@ def _asr(ffmpeg: str | None, ffprobe: str | None, probe: bool) -> dict:
 
 
 def _vlm(probe: bool) -> dict:
-    mode = os.environ.get(BACKEND_ENV_VAR)
-    if not mode and not any(os.environ.get(key) for key in ENDPOINT_ENV_VARS):
+    mode = configured_vlm_backend()
+    if not mode:
         return _check("degraded", "Vision uses mock summaries until a local model is configured.")
     try:
         # Avoid loading the checkpoint or changing process-wide Hugging Face settings.

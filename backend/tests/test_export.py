@@ -106,3 +106,13 @@ def test_build_clip_specs_splits_at_segment_gap(tmp_path):
         ("a.mp4", 5.0, 10.0),
         ("b.mp4", 0.0, 5.0),
     ]
+    transcript = processed / "transcripts.jsonl"
+    transcript.write_text("\n".join(json.dumps(row) for row in [
+        {"start": 12, "end": 14, "text": "in the gap"},
+        {"start": 21, "end": 24, "text": "second segment"},
+    ]), encoding="utf-8")
+    package.doc["source"]["transcripts"] = str(transcript)
+    sidecars = generate_srt(package, processed / MANIFEST_NAME, processed / "clips")
+    assert sidecars["clip_001"].read_text(encoding="utf-8").strip() == (
+        "1\n00:00:06,000 --> 00:00:09,000\nsecond segment"
+    )

@@ -239,23 +239,6 @@ def _candidate_from_item(item: Dict[str, Any]) -> Candidate:
     )
 
 
-def _item_from_candidate(candidate: Candidate, template: Dict[str, Any]) -> Dict[str, Any]:
-    item = dict(template)
-    item["candidate"] = {
-        "start": round(candidate.machine_start, 3),
-        "end": round(candidate.machine_end, 3),
-        "duration": round(candidate.machine_duration, 3),
-    }
-    item["machine"] = {
-        "rank": candidate.machine_rank,
-        "rank_source": candidate.machine_rank_source,
-        "score": candidate.machine_score,
-    }
-    item["review"] = candidate.to_item()
-    item["media"] = {"within_source": candidate.within_source}
-    return item
-
-
 def open_package(review_json_path: Path) -> ReviewPackage:
     """Read a review package for display or editing."""
     path = Path(review_json_path)
@@ -408,8 +391,18 @@ def prepare_review(
     folder = Path(out_dir)
     folder.mkdir(parents=True, exist_ok=True)
     paths = review_paths(folder)
-    fsutil.write_json(paths["review_json"], doc)
-    paths["review_md"].write_text(render_markdown(doc), encoding="utf-8")
+    with fsutil.advisory_lock(paths["review_json"]):
+        if paths["review_json"].exists():
+            previous = open_package(paths["review_json"])
+            if previous.session_id != doc["source"]["session_id"]:
+                raise ReviewError("review directory already belongs to a different session")
+            decisions = {item["candidate_id"]: item["review"] for item in previous.doc["items"]
+                         if isinstance(item, dict) and item.get("candidate_id") and item.get("review")}
+            for item in items:
+                if item["candidate_id"] in decisions:
+                    item["review"] = decisions[item["candidate_id"]]
+        fsutil.write_json(paths["review_json"], doc)
+        fsutil.atomic_write_text(paths["review_md"], render_markdown(doc))
     return open_package(paths["review_json"])
 
 
@@ -456,15 +449,23 @@ def reset_window(package: ReviewPackage, candidate_id: str) -> Candidate:
 
 def save(package: ReviewPackage) -> Path:
     """Write the human blocks back, preserving machine fields verbatim."""
-    templates = {str(item.get("candidate_id")): item
-                 for item in package.doc.get("items") or [] if isinstance(item, dict)}
-    updated: List[Dict[str, Any]] = []
-    for item in package.items:
-        template = templates.get(item.candidate_id, {})
-        updated.append(_item_from_candidate(item, template))
-    package.doc["items"] = updated
-    package.doc["updated_at"] = _now_iso()
-    fsutil.write_json(package.path, package.doc)
+    original = {item["candidate_id"]: item for item in package.doc["items"] if item.get("candidate_id")}
+    edits = {item.candidate_id: item.to_item() for item in package.items
+             if item.candidate_id in package.dirty_ids
+             or item.to_item() != _candidate_from_item(original[item.candidate_id]).to_item()}
+    with fsutil.advisory_lock(package.path):
+        doc = fsutil.read_json_dict(package.path)
+        for item in doc["items"]:
+            if item["candidate_id"] in edits:
+                item["review"] = edits[item["candidate_id"]]
+        doc["updated_at"] = _now_iso()
+        fsutil.write_json(package.path, doc)
+        fsutil.atomic_write_text(review_paths(package.path.parent)["review_md"], render_markdown(doc))
+        refreshed = open_package(package.path)
+        package.doc = refreshed.doc
+        package.items = refreshed.items
+        package.transcript_sources = refreshed.transcript_sources
+        package.timebase = refreshed.timebase
     package.dirty_ids.clear()
     return package.path
 
