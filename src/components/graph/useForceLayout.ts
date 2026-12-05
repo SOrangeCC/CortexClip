@@ -15,6 +15,12 @@ export const CHART_SIZE = 640
 const CENTER = CHART_SIZE / 2
 const NODE_LIMIT = CENTER * .83
 
+export function initialChartPosition(index: number, count: number) {
+  const angle = index * Math.PI * (3 - Math.sqrt(5)) - 1.1
+  const radius = NODE_LIMIT * Math.sqrt((index + .5) / count)
+  return { x: CENTER + Math.cos(angle) * radius, y: CENTER + Math.sin(angle) * radius }
+}
+
 function keepInside(n: SimNode) {
   const dx = n.x - CENTER, dy = n.y - CENTER
   const distance = Math.hypot(dx, dy)
@@ -26,7 +32,7 @@ function keepInside(n: SimNode) {
 }
 
 // 轻量力导向布局：节点互斥 + 边弹簧 + 向中心的弱引力。拖拽时固定节点并唤醒仿真
-export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[]) {
+export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[], active = true) {
   const simRef = useRef<SimNode[]>([])
   const alphaRef = useRef(1)
   const [, bump] = useState(0)
@@ -36,14 +42,13 @@ export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[]) {
     simRef.current = nodes.map((n, i) => {
       const old = prev.get(n.id)
       if (old) return { ...old, ...n }
-      const ang = i * Math.PI * (3 - Math.sqrt(5)) - 1.1
-      const r = NODE_LIMIT * Math.sqrt((i + .5) / nodes.length)
-      return { ...n, x: CENTER + Math.cos(ang) * r, y: CENTER + Math.sin(ang) * r, vx: 0, vy: 0, fixed: false }
+      return { ...n, ...initialChartPosition(i, nodes.length), vx: 0, vy: 0, fixed: false }
     })
     alphaRef.current = 1
   }, [nodes])
 
   useEffect(() => {
+    if (!active) return
     let raf = 0
     const step = () => {
       const list = simRef.current
@@ -98,7 +103,7 @@ export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[]) {
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [edges])
+  }, [edges, active])
 
   const wake = useCallback((a = 0.5) => {
     alphaRef.current = Math.max(alphaRef.current, a)

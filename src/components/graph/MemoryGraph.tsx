@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Minus, Plus, RotateCcw } from 'lucide-react'
+import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
 import { api } from '../../api/client'
 import { useSize } from '../../lib/useSize'
 import { APP_COLOR, C, clamp } from '../../lib/theme'
 import { GraphCard } from './GraphCard'
 import { CHART_SIZE, useForceLayout } from './useForceLayout'
+import { useAtlasFullscreen } from './AtlasFullscreen'
+import { OrbitAtlas } from './OrbitAtlas'
 
 interface Props {
   events: MemoryEvent[]
@@ -25,6 +27,7 @@ function zoomAt(view: View, factor: number, x: number, y: number): View {
 }
 
 export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
+  const { panelRef, expanded, toggleFullscreen } = useAtlasFullscreen()
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
   const [graph, setGraph] = useState<GraphData>({ nodes: [], edges: [] })
@@ -34,7 +37,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const gesture = useRef<Drag | null>(null)
   const idKey = events.map(e => e.event_id).join(',')
   const byId = useMemo(() => new Map(events.map(e => [e.event_id, e])), [events])
-  const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges)
+  const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges, !expanded)
   const positions = new Map(nodes.map(n => [n.id, n]))
   const selected = selectedId !== null ? byId.get(selectedId) : undefined
   const focusId = hoverId ?? selected?.event_id
@@ -98,14 +101,15 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
   }
 
-  return (
-    <div className="cc-sky-panel">
+  const preview = (
+    <>
       <header className="cc-sky-header">
         <div><h2>情景联想星图</h2><p>{nodes.length} 个记忆星点 · {graph.edges.length} 条关联</p></div>
         <div className="cc-sky-controls" role="group" aria-label="星图视角">
           <button type="button" title="缩小" aria-label="缩小" disabled={view.k <= .5} onClick={() => setView(v => zoomAt(v, 1 / 1.2, half, half))}><Minus size={14} /></button>
           <button type="button" title="复位" aria-label="复位" onClick={() => { setView(INITIAL); setEdgeHint(''); wake(.35) }}><RotateCcw size={13} /></button>
           <button type="button" title="放大" aria-label="放大" disabled={view.k >= 2.6} onClick={() => setView(v => zoomAt(v, 1.2, half, half))}><Plus size={14} /></button>
+          <button type="button" className="cc-sky-expand" onClick={toggleFullscreen} aria-haspopup="dialog"><Maximize2 size={14} /><span>全屏探索</span></button>
         </div>
       </header>
       <div ref={ref} className="cc-sky-viewport">
@@ -176,6 +180,14 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
           <span>点击星点回看记忆</span>
         </footer>
       )}
+    </>
+  )
+
+  return (
+    <div ref={panelRef} className="cc-sky-panel" data-expanded={expanded}>
+      <div className={expanded ? 'hidden' : 'contents'}>{preview}</div>
+      {expanded && <OrbitAtlas graph={graph} layout={nodes} events={events} selectedId={selectedId} onSelect={onSelect}
+        onClose={toggleFullscreen} onJump={id => { toggleFullscreen(); onJump(id) }} />}
     </div>
   )
 }

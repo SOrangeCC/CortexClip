@@ -1,0 +1,233 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Minimize2, Minus, Plus, RotateCcw } from 'lucide-react'
+import type { GraphData, MemoryEvent } from '../../types'
+import { APP_COLOR, C, clamp } from '../../lib/theme'
+import { useSize } from '../../lib/useSize'
+import { GraphCard } from './GraphCard'
+import { CHART_SIZE, initialChartPosition, type SimNode } from './useForceLayout'
+import { HOME_ORBIT, dragPosition, memoryPosition, projectPoint, rotateOrbit, type Vec3 } from './atlasSpace'
+
+interface Props {
+  graph: GraphData
+  layout: SimNode[]
+  events: MemoryEvent[]
+  selectedId: number | null
+  onSelect: (id: number | null) => void
+  onClose: () => void
+  onJump: (id: number) => void
+}
+
+interface Point { x: number; y: number }
+interface Contact extends Point {
+  start: Point
+  nodeId: number | null
+  depth: number
+  offset: Point
+  moved: boolean
+}
+
+const HOME_VIEW = { orbit: HOME_ORBIT, zoom: 1 }
+const MIN_ZOOM = .55
+const MAX_ZOOM = 2.4
+
+export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClose, onJump }: Props) {
+  const [sceneRef, { w, h }] = useSize<HTMLDivElement>()
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [view, setView] = useState(HOME_VIEW)
+  const [edits, setEdits] = useState<Map<number, Vec3>>(() => new Map())
+  const [hoverId, setHoverId] = useState<number | null>(null)
+  const [edgeHint, setEdgeHint] = useState('')
+  const contacts = useRef(new Map<number, Contact>())
+  const viewRef = useRef(HOME_VIEW)
+  const redraw = useRef(0)
+  const cx = w / 2, cy = h / 2
+  const radius = Math.max(1, Math.min(w * .48, h * .46))
+  const byId = useMemo(() => new Map(events.map(event => [event.event_id, event])), [events])
+  const selected = selectedId === null ? undefined : byId.get(selectedId)
+  const focusId = hoverId ?? selected?.event_id
+
+  // Keep the preview constellation recognizable from the opening angle. Stable
+  // depth layers and perspective separate overlapping links as the viewer turns.
+  const base = useMemo(() => {
+    const positions = new Map(layout.map(n => [n.id, n]))
+    return graph.nodes.map((node, i) => {
+      const pos = positions.get(node.id) ?? initialChartPosition(i, graph.nodes.length)
+      const world = memoryPosition(node.id, pos.x, pos.y, CHART_SIZE)
+      return { node, world: { x: world.x * 1.15, y: world.y, z: world.z } }
+    })
+  }, [layout, graph.nodes])
+  const stars = base.filter(({ node }) => byId.has(node.id)).map(({ node, world }) => ({
+    node, event: byId.get(node.id)!, point: projectPoint(edits.get(node.id) ?? world, view.orbit, cx, cy, radius, view.zoom),
+  })).sort((a, b) => a.point.z - b.point.z)
+  const projected = new Map(stars.map(star => [star.node.id, star.point]))
+  const neighbors = new Set<number>()
+  graph.edges.forEach(edge => {
+    if (edge.source === focusId) neighbors.add(edge.target)
+    if (edge.target === focusId) neighbors.add(edge.source)
+  })
+
+  const updateView = useCallback((next: typeof HOME_VIEW) => {
+    viewRef.current = next
+    if (!redraw.current) redraw.current = requestAnimationFrame(() => {
+      redraw.current = 0
+      setView(viewRef.current)
+    })
+  }, [])
+  const zoomBy = useCallback((factor: number) => {
+    const current = viewRef.current
+    updateView({ ...current, zoom: clamp(current.zoom * factor, MIN_ZOOM, MAX_ZOOM) })
+  }, [updateView])
+  function rotate(dx: number, dy: number) {
+    const current = viewRef.current
+    updateView({ ...current, orbit: rotateOrbit(current.orbit, dx, dy, Math.PI / Math.max(180, radius * 1.2)) })
+  }
+  function reset() {
+    contacts.current.clear()
+    updateView(HOME_VIEW)
+    setEdits(new Map())
+    setHoverId(null)
+    setEdgeHint('')
+  }
+  useEffect(() => () => cancelAnimationFrame(redraw.current), [])
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    function wheel(e: WheelEvent) {
+      e.preventDefault()
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? window.innerHeight : 1)
+      zoomBy(Math.exp(-clamp(pixels, -260, 260) * .0016))
+    }
+    svg.addEventListener('wheel', wheel, { passive: false })
+    return () => svg.removeEventListener('wheel', wheel)
+  }, [zoomBy])
+
+  function localPoint(e: React.PointerEvent<SVGSVGElement>): Point {
+    const rect = e.currentTarget.getBoundingClientRect()
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+  function start(e: React.PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 || contacts.current.size >= 2) return
+    const p = localPoint(e)
+    const hit = (e.target as Element).closest('[data-event-id]')
+    const nodeId = hit ? Number(hit.getAttribute('data-event-id')) : null
+    const star = nodeId === null ? undefined : projected.get(nodeId)
+    contacts.current.set(e.pointerId, { ...p, start: p, nodeId, depth: star?.z ?? 0,
+      offset: { x: (star?.x ?? p.x) - p.x, y: (star?.y ?? p.y) - p.y }, moved: false })
+    e.currentTarget.setPointerCapture(e.pointerId)
+    if (contacts.current.size === 2) {
+      // Both fingers are now a camera gesture, even if one started on a star.
+      contacts.current.forEach(contact => { contact.moved = true; contact.nodeId = null })
+      setHoverId(null)
+      setEdgeHint('')
+    }
+  }
+  function move(e: React.PointerEvent<SVGSVGElement>) {
+    const contact = contacts.current.get(e.pointerId)
+    if (!contact) return
+    const p = localPoint(e)
+    if (!contact.moved && Math.hypot(p.x - contact.start.x, p.y - contact.start.y) < (e.pointerType === 'touch' ? 8 : 4)) return
+    const other = [...contacts.current].find(([id]) => id !== e.pointerId)?.[1]
+    if (other) {
+      const before = Math.hypot(contact.x - other.x, contact.y - other.y)
+      const after = Math.hypot(p.x - other.x, p.y - other.y)
+      if (before > 5 && after > 5) zoomBy(after / before)
+    } else if (contact.nodeId !== null) {
+      const id = contact.nodeId
+      const current = viewRef.current
+      const pos = dragPosition(p.x + contact.offset.x, p.y + contact.offset.y, contact.depth,
+        current.orbit, cx, cy, radius, current.zoom)
+      const length = Math.hypot(pos.x, pos.y, pos.z)
+      if (length > 2) { pos.x *= 2 / length; pos.y *= 2 / length; pos.z *= 2 / length }
+      setEdits(previous => new Map(previous).set(id, pos))
+    } else rotate(p.x - contact.x, p.y - contact.y)
+    if (!contact.moved) { setHoverId(null); setEdgeHint('') }
+    contact.x = p.x
+    contact.y = p.y
+    contact.moved = true
+  }
+  function end(e: React.PointerEvent<SVGSVGElement>, cancelled = false) {
+    const contact = contacts.current.get(e.pointerId)
+    if (!contact) return
+    contacts.current.delete(e.pointerId)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+    if (!cancelled && !contact.moved) onSelect(contact.nodeId)
+    setHoverId(null)
+  }
+  function keys(e: React.KeyboardEvent<SVGSVGElement>) {
+    const step = radius * .11
+    switch (e.key) {
+      case 'ArrowLeft': rotate(-step, 0); break
+      case 'ArrowRight': rotate(step, 0); break
+      case 'ArrowUp': rotate(0, -step); break
+      case 'ArrowDown': rotate(0, step); break
+      case '+': case '=': zoomBy(1.2); break
+      case '-': zoomBy(1 / 1.2); break
+      case 'Home': reset(); break
+      default: return
+    }
+    e.preventDefault()
+  }
+  return (
+    <div ref={sceneRef} className="cc-orbit-scene" role="dialog" aria-modal="true" aria-label="全屏情景联想星图">
+      <svg ref={svgRef} className="cc-orbit-map" width="100%" height="100%" tabIndex={0} role="group"
+        aria-label="三维记忆星图，方向键旋转，Tab 选择星点，回车查看记忆" onKeyDown={keys}
+        onPointerDown={start} onPointerMove={move} onPointerUp={end}
+        onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}>
+        <g aria-hidden="true" fill="none" stroke={C.edge} pointerEvents="none">
+          <circle cx={cx} cy={cy} r={radius} strokeWidth="1" strokeOpacity=".16" />
+          <path d={`M${cx-7},${cy}h14 M${cx},${cy-7}v14`} strokeWidth="1" strokeOpacity=".3" />
+        </g>
+        {graph.edges.map(edge => {
+          const a = projected.get(edge.source), b = projected.get(edge.target)
+          if (!a || !b) return null
+          const shared = edge.kind === 'keyword'
+          const hot = focusId === edge.source || focusId === edge.target
+          const opacity = hot ? .98 : focusId !== undefined ? .16 : clamp(.67 + (a.z + b.z) * .14, .36, .88)
+          return <g key={`${edge.source}-${edge.target}-${edge.kind}`}>
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={shared ? C.cyan : C.coral} strokeOpacity={opacity}
+              strokeWidth={hot ? 1.65 : 1} strokeDasharray={shared ? undefined : '5 4'} />
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth="10"
+              onPointerEnter={e => { if (e.pointerType !== 'touch' && !contacts.current.size) setEdgeHint(edge.label) }} onPointerLeave={() => setEdgeHint('')} />
+          </g>
+        })}
+        {stars.map(({ node, point, event }) => {
+          const active = node.id === focusId || node.id === selectedId
+          const label = active || event.is_starred || event.salience_score >= (w < 600 ? .9 : .78)
+          const core = (3.6 + 3.2 * clamp(event.memory_strength, 0, 1)) * clamp(point.scale, .64, 1.6)
+          const color = event.is_starred ? C.violet : APP_COLOR[event.app]
+          const left = point.x > w * .74
+          const textX = (left ? -1 : 1) * (core + 7)
+          return <g key={node.id} data-event-id={node.id} className="cc-memory-star" transform={`translate(${point.x} ${point.y})`}
+            tabIndex={0} role="button" aria-label={`${event.time}，${node.label}，${event.app}`} aria-pressed={selectedId === node.id}
+            opacity={focusId !== undefined && !active && !neighbors.has(node.id) ? .45 : clamp(.91 + point.z * .16, .67, 1)}
+            onPointerEnter={e => { if (e.pointerType !== 'touch' && !contacts.current.size) setHoverId(node.id) }} onPointerLeave={() => setHoverId(null)}
+            onFocus={() => setHoverId(node.id)} onBlur={() => setHoverId(null)}
+            onClick={e => { if (e.detail === 0) onSelect(node.id) }}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(node.id) } }}>
+            <circle r={Math.max(16, core + 7)} fill="transparent" />
+            <g pointerEvents="none">
+              <circle r={core} fill={color} stroke="var(--mat)" strokeWidth="1.5" />
+              {active && <circle r={core + 4} fill="none" stroke={color} strokeOpacity=".7" strokeWidth="1.4" />}
+              {label && <text className="cc-sky-label" x={textX} y={-core-4} textAnchor={left ? 'end' : 'start'} fontSize={w < 600 ? 11 : 12}>{node.label}</text>}
+            </g>
+          </g>
+        })}
+      </svg>
+      <header className="cc-sky-header cc-orbit-header">
+        <div><h2>情景联想星图</h2><p>{stars.length} 个记忆星点 · {graph.edges.length} 条关联</p></div>
+        <div className="cc-sky-controls" role="group" aria-label="星图视角">
+          <button type="button" title="缩小" aria-label="缩小" disabled={view.zoom <= MIN_ZOOM} onClick={() => zoomBy(1 / 1.2)}><Minus size={16} /></button>
+          <button type="button" title="复位" aria-label="复位" onClick={reset}><RotateCcw size={15} /></button>
+          <button type="button" title="放大" aria-label="放大" disabled={view.zoom >= MAX_ZOOM} onClick={() => zoomBy(1.2)}><Plus size={16} /></button>
+          <button type="button" className="cc-sky-expand cc-orbit-exit" title="退出全屏" aria-label="退出全屏" onClick={onClose}><Minimize2 size={16} /><span>退出全屏</span></button>
+        </div>
+      </header>
+      {edgeHint && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
+      {selected ? <div className="cc-orbit-card"><GraphCard event={selected} onClose={() => onSelect(null)} onJump={onJump} /></div> :
+        <footer className="cc-sky-footer cc-orbit-footer">
+          <div className="cc-sky-key"><span><i style={{ borderTopColor: C.cyan }} />共享关键词</span><span><i style={{ borderTopColor: C.coral, borderTopStyle: 'dashed' }} />因果与时序</span></div>
+          <span>拖动空白处环视 · <span className="hidden sm:inline">拖动星点调位 · </span>滚轮或双指缩放 · 点选记忆</span>
+        </footer>}
+    </div>
+  )
+}
