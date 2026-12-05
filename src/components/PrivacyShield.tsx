@@ -1,81 +1,152 @@
-/*! From Uiverse.io by gharsh11032000 - https://uiverse.io/gharsh11032000/green-liger-89
- * MIT License, Copyright (c) gharsh11032000 (Harsh Gupta) */
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ShieldCheck, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Banknote, ChevronDown, KeyRound, Loader2, MessageCircle, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
 import { BLACKLIST_APPS, type BlacklistApp } from '../state/useEvents'
 
 interface Props {
   blacklist: Record<BlacklistApp, boolean>
   onToggle: (app: BlacklistApp) => void
   onForget: () => void
+  mock: boolean
+  liveSessionId: string | null
+  recording: boolean
+  forgetBusy: boolean
+  liveLoading: boolean
 }
 
-// 隐私盾：采集黑名单开关 + 一键物理删除最近 5 分钟的记忆
-export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
+const ICON: Record<BlacklistApp, LucideIcon> = { 微信: MessageCircle, 密码管理器: KeyRound, 银行网页: Banknote }
+
+export function PrivacyShield({ blacklist, onToggle, onForget, mock, liveSessionId, recording, forgetBusy, liveLoading }: Props) {
   const [open, setOpen] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [target, setTarget] = useState<{ mock: boolean; sessionId: string | null } | null>(null)
+  const id = useId()
   const box = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const cancel = useRef<HTMLButtonElement>(null)
+  const forget = useRef<HTMLButtonElement>(null)
   const active = BLACKLIST_APPS.filter((a) => blacklist[a]).length
+  const forgetBlocked = forgetBusy || recording || (!mock && (liveLoading || !liveSessionId))
+  const confirming = target !== null && target.mock === mock && target.sessionId === liveSessionId
+
+  const cancelConfirmation = useCallback(() => {
+    setTarget(null)
+    requestAnimationFrame(() => forget.current?.focus())
+  }, [])
 
   useEffect(() => {
     if (!open) return
     const close = (e: MouseEvent) => {
       if (!box.current?.contains(e.target as Node)) {
         setOpen(false)
-        setConfirm(false)
+        setTarget(null)
       }
     }
+    const dismiss = (e: Event) => {
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      if (confirming) {
+        cancelConfirmation()
+      } else {
+        setOpen(false)
+        setTarget(null)
+        trigger.current?.focus()
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') dismiss(e)
+    }
+    const hostDialog = window.frameElement?.closest('dialog')
     document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
+    document.addEventListener('keydown', onKeyDown)
+    hostDialog?.addEventListener('cancel', dismiss)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKeyDown)
+      hostDialog?.removeEventListener('cancel', dismiss)
+    }
+  }, [open, confirming, cancelConfirmation])
+
+  useEffect(() => {
+    if (confirming) cancel.current?.focus()
+  }, [confirming])
+
+  useEffect(() => {
+    setTarget(null)
+  }, [mock, liveSessionId])
 
   return (
     <div ref={box} className="relative">
-      <button aria-expanded={open} onClick={() => setOpen((o) => !o)} className="btn border-emeraldx/35 bg-emeraldx/10 text-emerald-300 hover:bg-emeraldx/20">
-        <ShieldCheck size={14} />
+      <button type="button" ref={trigger} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => {
+        setOpen(!open)
+        setTarget(null)
+      }} className="btn">
+        <ShieldCheck size={14} strokeWidth={1.8} />
         隐私盾
-        <span className="rounded bg-emeraldx/25 px-1 font-mono text-[10px]">{active}</span>
+        <span className="rounded-full bg-fillstrong px-1.5 text-[11px] tabular-nums">{active}</span>
         <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && (
-        <div className="cc-privacy-menu glass-strong animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[288px] rounded-xl p-3 shadow-2xl">
-          <div className="label-dim mb-2">采集黑名单（命中即不录制）</div>
-          <div className="space-y-1">
-            {BLACKLIST_APPS.map((a) => (
-              <label key={a} className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 hover:bg-white/5">
-                <span className="text-[12.5px] text-slate-200">{a}</span>
-                <span className="cc-privacy-switch">
-                  <input type="checkbox" role="switch" checked={blacklist[a]} onChange={() => onToggle(a)} />
-                  <span className="cc-switch-slider" aria-hidden="true" />
-                </span>
-              </label>
-            ))}
+        <div id={id} role="region" aria-label="隐私盾设置" className="cc-privacy-menu animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
+          <div className="label-dim mb-2">{mock ? '演示排除设置' : '前台窗口排除设置'}</div>
+          <div className="space-y-0.5">
+            {BLACKLIST_APPS.map((app) => {
+              const Icon = ICON[app]
+              return (
+                <button key={app} type="button" role="switch" aria-checked={blacklist[app]} disabled={recording}
+                  onClick={() => onToggle(app)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-fill disabled:opacity-60">
+                  <span className="flex items-center gap-2 text-[12.5px] text-label">
+                    <Icon size={14} strokeWidth={1.8} className="text-label2" />
+                    {app}
+                  </span>
+                  <span aria-hidden="true" className={`relative h-[24px] w-[40px] rounded-full transition-colors ${blacklist[app] ? 'bg-emeraldx' : 'bg-track'}`}>
+                    <i className={`absolute top-[2px] h-[20px] w-[20px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,.3)] transition-all ${blacklist[app] ? 'left-[18px]' : 'left-[2px]'}`} />
+                  </span>
+                </button>
+              )
+            })}
           </div>
-          <div className="my-2.5 border-t border-white/10" />
-          {confirm ? (
+          {!mock && (
+            <p className="mt-2 text-[11px] leading-snug text-label2">
+              下次录制按常见进程名或前台窗口标题匹配。启用任一规则后，整段录制关闭音频。
+            </p>
+          )}
+          <div className="my-2.5 border-t-[0.5px] border-sep" />
+          {confirming ? (
             <div className="space-y-2">
-              <p className="text-[11.5px] leading-snug text-rose-300">将物理删除时间轴最近的 2 条记忆，且无法恢复。确认继续？</p>
+              <p id={`${id}-confirmation`} className="break-words text-[12px] leading-snug text-coral">
+                {mock ? '从演示时间轴移除最近的 2 条记忆？' : `永久删除「${liveSessionId}」最近 5 分钟的记录和相关文件？`}
+              </p>
               <div className="flex gap-2">
-                <button onClick={() => setConfirm(false)} className="btn flex-1 justify-center">取消</button>
+                <button type="button" ref={cancel} onClick={cancelConfirmation} className="btn flex-1 justify-center">取消</button>
                 <button
+                  type="button"
+                  disabled={forgetBlocked}
+                  aria-describedby={`${id}-confirmation`}
                   onClick={() => {
                     onForget()
-                    setConfirm(false)
-                    setOpen(false)
+                    setTarget(null)
+                    trigger.current?.focus()
                   }}
-                  className="btn flex-1 justify-center border-coral/60 bg-coral/25 text-rose-200 hover:bg-coral/40"
+                  className="btn btn-danger flex-1 justify-center disabled:opacity-60"
                 >
                   确认删除
                 </button>
               </div>
             </div>
           ) : (
-            <button onClick={() => setConfirm(true)} className="btn w-full justify-center border-coral/50 bg-coral/15 text-rose-300 hover:bg-coral/25">
-              <Trash2 size={13} />
-              一键遗忘最近 5 分钟
-            </button>
+            <>
+              <button type="button" ref={forget} disabled={forgetBlocked} onClick={() => setTarget({ mock, sessionId: liveSessionId })} className="btn btn-tint-red w-full justify-center disabled:opacity-60">
+                {forgetBusy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                {forgetBusy ? '正在删除…' : mock ? '遗忘最近两条演示记忆' : '遗忘最近 5 分钟'}
+              </button>
+              {!forgetBusy && (recording || (!mock && (liveLoading || !liveSessionId))) && (
+                <p className="mt-2 text-[11px] leading-snug text-label2">
+                  {recording
+                    ? (mock ? '停止演示录制后可删除。' : '录制与索引完成后可删除。')
+                    : '会话加载成功后可删除。'}
+                </p>
+              )}
+            </>
           )}
-          <p className="mt-2 text-[10px] leading-snug text-slate-500">所有数据仅保存在本机，隐私盾规则实时生效。</p>
         </div>
       )}
     </div>

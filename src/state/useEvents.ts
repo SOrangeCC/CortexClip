@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { MemoryEvent } from '../types'
-import { api } from '../api/client'
+import type { CaptureExclusions, CaptureSession, MemoryEvent, RecordState, RecordStatus } from '../types'
+import { api, ApiError, apiErrorMessage } from '../api/client'
 import { computeAttention } from '../lib/attention'
 import { applyForgetting, hoursAt } from '../lib/forgetting'
 import { shortTime, timeToSec } from '../lib/time'
@@ -8,43 +8,73 @@ import { HIGH_SALIENCE } from '../lib/theme'
 import type { Notify } from './useToasts'
 
 export const RECORD_INTERVAL_MS = 4000
+const STATUS_INTERVAL_MS = 1200
 const FLASH_MS = 2400
+const SESSION_KEY = 'cortexclip.live-session'
 
 export const BLACKLIST_APPS = ['微信', '密码管理器', '银行网页'] as const
 export type BlacklistApp = (typeof BLACKLIST_APPS)[number]
 
-// 事件、遗忘滑块、选中态、录制、隐私盾：时间线相关的全部状态
-export function useEvents(notify: Notify) {
+const MOCK_EXCLUSIONS = { 微信: true, 密码管理器: true, 银行网页: true }
+const LIVE_EXCLUSIONS = { 微信: false, 密码管理器: false, 银行网页: false }
+const isActive = (state: RecordState) => state === 'recording' || state === 'stopping' || state === 'indexing'
+
+function exclusionsFor(blacklist: Record<BlacklistApp, boolean>): CaptureExclusions {
+  return {
+    exclude_processes: [
+      ...(blacklist.微信 ? ['WeChat.exe', 'Weixin.exe'] : []),
+      ...(blacklist.密码管理器 ? ['1Password.exe', 'Bitwarden.exe', 'KeePass.exe', 'KeePassXC.exe'] : []),
+    ],
+    exclude_window_titles: [
+      ...(blacklist.微信 ? ['微信', 'WeChat'] : []),
+      ...(blacklist.密码管理器 ? ['密码管理器', 'Password Manager', '1Password', 'Bitwarden', 'KeePass'] : []),
+      ...(blacklist.银行网页 ? ['网上银行', '手机银行', '网银', 'Online Banking', 'Internet Banking'] : []),
+    ],
+  }
+}
+
+function newSessionId() {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15).toLowerCase()
+  const suffix = crypto.getRandomValues(new Uint32Array(1))[0].toString(16)
+  return 'capture-' + stamp + '-' + suffix
+}
+
+export function useEvents(notify: Notify, mock: boolean) {
   const [raw, setRaw] = useState<MemoryEvent[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [sessions, setSessions] = useState<CaptureSession[]>([])
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
   const [forgetPos, setForgetPos] = useState(0)
   const [selectedId, setSelectedId] = useState<number | null>(2)
   const [flashId, setFlashId] = useState<number | null>(null)
-  const [recording, setRecording] = useState(false)
+  const [recordState, setRecordState] = useState<RecordState>('idle')
+  const [recordBusy, setRecordBusy] = useState(false)
+  const [forgetBusy, setForgetBusy] = useState(false)
   const [elapsed, setElapsed] = useState(0)
-  const [blacklist, setBlacklist] = useState<Record<BlacklistApp, boolean>>({
-    微信: true,
-    密码管理器: true,
-    银行网页: true,
-  })
+  const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
+  const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
+  const recordStateRef = useRef<RecordState>('idle')
+  const operation = useRef(false)
+  const loadVersion = useRef(0)
   const flashTimer = useRef<number | undefined>(undefined)
   const rawRef = useRef<MemoryEvent[]>([])
+  const selection = useRef({ mock, sessionId })
+
+  selection.current = { mock, sessionId }
+  const current = useCallback((requested: string | null, requestedMock = false) =>
+    selection.current.mock === requestedMock && selection.current.sessionId === requested, [])
+  const updateState = useCallback((state: RecordState) => {
+    recordStateRef.current = state
+    setRecordState(state)
+  }, [])
 
   const hours = hoursAt(forgetPos)
-  rawRef.current = raw
   const events = useMemo(() => applyForgetting(raw, hours), [raw, hours])
   const attention = useMemo(() => computeAttention(raw), [raw])
   const selected = useMemo(() => events.find((e) => e.event_id === selectedId) ?? null, [events, selectedId])
-
-  const reload = useCallback(async () => {
-    const list = await api.timeline()
-    setRaw(list)
-    setLoading(false)
-  }, [])
-
-  useEffect(() => {
-    void reload()
-  }, [reload])
+  const blacklist = mock ? mockExclusions : liveExclusions
 
   const flash = useCallback((id: number) => {
     setFlashId(id)
@@ -52,84 +82,271 @@ export function useEvents(notify: Notify) {
     flashTimer.current = window.setTimeout(() => setFlashId(null), FLASH_MS)
   }, [])
 
-  const jumpTo = useCallback(
-    (id: number) => {
-      setSelectedId(id)
-      flash(id)
-    },
-    [flash],
-  )
+  const showEvents = useCallback((list: MemoryEvent[], liveTick = false) => {
+    const known = new Set(rawRef.current.map((event) => event.event_id))
+    const newest = liveTick ? list.filter((event) => !known.has(event.event_id)).pop() : undefined
+    rawRef.current = list
+    setRaw(list)
+    setSelectedId((id) => list.some((event) => event.event_id === id) ? id : (list[list.length - 1]?.event_id ?? null))
+    if (newest) {
+      flash(newest.event_id)
+      if (newest.salience_score >= HIGH_SALIENCE) notify('info', '捕获高显著事件：' + shortTime(newest.time) + ' ' + newest.app)
+    }
+  }, [flash, notify])
 
-  const toggleStar = useCallback(
-    async (id: number) => {
-      const cur = raw.find((e) => e.event_id === id)
-      if (!cur) return
-      const next = !cur.is_starred
-      const res = await api.star(id, next)
-      setRaw((list) =>
-        list.map((e) => (e.event_id === id ? { ...e, is_starred: res.is_starred, memory_strength: res.memory_strength } : e)),
-      )
-      if (next) notify('success', `突触强化完成：${shortTime(cur.time)} 的记忆已固化为长期记忆，不再随时间遗忘`)
-      else notify('info', '已取消星标，该记忆将重新沿遗忘曲线衰减')
-    },
-    [raw, notify],
-  )
+  const changeSession = useCallback((id: string | null, remember = true) => {
+    selection.current.sessionId = id
+    setSessionId(id)
+    if (remember) {
+      if (id) localStorage.setItem(SESSION_KEY, id)
+      else localStorage.removeItem(SESSION_KEY)
+    }
+    setSelectedId(null)
+    showEvents([])
+    setFlashId(null)
+    setElapsed(0)
+    setLoadError('')
+    updateState('idle')
+  }, [showEvents, updateState])
 
-  // 录制：每 4 秒追加一条新事件，波形实时跳变
+  const reload = useCallback(async (preferred?: string | null) => {
+    const version = ++loadVersion.current
+    const latest = () => loadVersion.current === version
+    const requestedMock = selection.current.mock
+    const previous = selection.current.sessionId
+    setLoading(true)
+    setLoadError('')
+    try {
+      if (requestedMock) {
+        showEvents(api.mockTimeline())
+        return
+      }
+      const available = await api.sessions()
+      if (!latest() || !current(previous)) return
+      setSessions(available)
+      const saved = preferred === undefined ? previous ?? localStorage.getItem(SESSION_KEY) : preferred
+      const id = preferred === null ? null : saved ?? available[0]?.session_id ?? null
+      if (previous !== id) changeSession(id)
+      else if (id) localStorage.setItem(SESSION_KEY, id)
+      if (id) {
+        const listed = available.some((item) => item.session_id === id)
+        const status = await api.recordStatus(id).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404 && !listed) return null
+          throw error
+        })
+        if (!latest() || !current(id)) return
+        if (status) updateState(status.state)
+        else if (!listed) {
+          changeSession(available[0]?.session_id ?? null)
+          if (selection.current.sessionId) {
+            const fallback = selection.current.sessionId
+            const list = await api.timeline(fallback)
+            if (latest() && current(fallback)) showEvents(list)
+          }
+          return
+        }
+        if (listed) {
+          const list = await api.timeline(id)
+          if (latest() && current(id)) showEvents(list)
+        }
+      }
+    } catch (error) {
+      if (latest() && selection.current.mock === requestedMock) setLoadError(apiErrorMessage(error))
+    } finally {
+      if (latest() && selection.current.mock === requestedMock) setLoading(false)
+    }
+  }, [changeSession, current, showEvents, updateState])
+
   useEffect(() => {
-    if (!recording) return
-    const tick = window.setInterval(() => setElapsed((n) => n + 1), 1000)
-    const feed = window.setInterval(() => {
-      void api.recordTick().then((list) => {
-        const known = new Set(rawRef.current.map((e) => e.event_id))
-        const newest = list.filter((e) => !known.has(e.event_id)).pop()
-        setRaw(list)
-        if (!newest) return
-        flash(newest.event_id)
-        if (newest.salience_score >= HIGH_SALIENCE) notify('warn', `捕获高显著事件：${shortTime(newest.time)} ${newest.app}`)
-      })
-    }, RECORD_INTERVAL_MS)
+    const saved = localStorage.getItem(SESSION_KEY) ?? undefined
+    changeSession(null, false)
+    if (mock) setSelectedId(2)
+    void reload(mock ? null : saved)
+    return () => { loadVersion.current++ }
+  }, [mock, changeSession, reload])
+
+  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
+
+  const selectSession = async (id: string | null) => {
+    if (mock || operation.current || isActive(recordStateRef.current)) return
+    if (id === sessionId) return
+    changeSession(id)
+    await reload(id)
+  }
+
+  const jumpTo = useCallback((id: number) => {
+    setSelectedId(id)
+    flash(id)
+  }, [flash])
+
+  const toggleStar = async (id: number) => {
+    const event = rawRef.current.find((item) => item.event_id === id)
+    if (!event) return
+    try {
+      const result = await api.star({ mock, sessionId }, id, !event.is_starred)
+      if (!current(sessionId, mock)) return
+      showEvents(rawRef.current.map((item) => item.event_id === id
+        ? { ...item, is_starred: result.is_starred, memory_strength: result.memory_strength }
+        : item))
+      notify('success', result.is_starred ? '已加星标' : '已取消星标')
+    } catch (error) {
+      if (current(sessionId, mock)) notify('error', apiErrorMessage(error))
+    }
+  }
+
+  useEffect(() => {
+    if (recordState !== 'recording') return
+    const timer = window.setInterval(() => setElapsed((value) => value + 1), 1000)
+    return () => window.clearInterval(timer)
+  }, [recordState])
+
+  useEffect(() => {
+    if (!mock || recordState !== 'recording') return
+    const timer = window.setInterval(() => showEvents(api.mockRecordTick(), true), RECORD_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [mock, recordState, showEvents])
+
+  useEffect(() => {
+    if (mock || !sessionId || !isActive(recordState)) return
+    let cancelled = false
+    let timer: number | undefined
+    let failed = false
+
+    const poll = async () => {
+      if (operation.current) {
+        timer = window.setTimeout(poll, STATUS_INTERVAL_MS)
+        return
+      }
+      let status: RecordStatus | undefined
+      try {
+        status = await api.recordStatus(sessionId)
+        if (cancelled || !current(sessionId)) return
+        try {
+          const list = await api.timeline(sessionId)
+          if (!cancelled && current(sessionId) && !operation.current) showEvents(list, isActive(status.state))
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404 && isActive(status.state))) throw error
+        }
+        if (cancelled || !current(sessionId) || operation.current) return
+        updateState(status.state)
+        if (!isActive(status.state)) {
+          if (status.capture) setElapsed(Math.round(status.capture.elapsed_seconds))
+          if (status.state === 'stopped') {
+            const warning = [...(status.capture?.warnings ?? []), ...(status.warnings ?? [])][0]
+            notify(warning ? 'warn' : 'success', warning ? '录制已结束。' + warning : '录制已结束，记忆索引已更新')
+          } else if (status.state === 'failed') {
+            notify('error', '录制失败：' + (status.error ?? '请检查本地服务'))
+          }
+          void api.sessions().then((available) => { if (current(sessionId)) setSessions(available) }).catch(() => {})
+          return
+        }
+        failed = false
+      } catch (error) {
+        if (cancelled || !current(sessionId)) return
+        if (status?.state === 'failed' || (error instanceof ApiError && error.status === 404 && !status)) {
+          updateState(status?.state ?? 'idle')
+          notify('error', status?.error ?? '当前录制不存在')
+          return
+        }
+        if (!failed) notify('warn', '暂时无法同步录制状态，正在重试')
+        failed = true
+      }
+      if (!cancelled) timer = window.setTimeout(poll, STATUS_INTERVAL_MS)
+    }
+
+    timer = window.setTimeout(poll, STATUS_INTERVAL_MS)
     return () => {
-      window.clearInterval(tick)
-      window.clearInterval(feed)
+      cancelled = true
+      window.clearTimeout(timer)
     }
-  }, [recording, flash, notify])
+  }, [current, mock, notify, recordState, sessionId, showEvents, updateState])
 
-  const toggleRecording = useCallback(() => {
-    if (recording) notify('info', '已暂停采集，本地时间轴保持不变')
-    else {
-      setElapsed(0)
-      notify('success', '开始本地采集：屏幕 + 麦克风，数据不出设备')
+  const toggleRecording = async () => {
+    if (operation.current || recordState === 'stopping' || recordState === 'indexing') return
+    const stop = recordState === 'recording'
+    if (mock) {
+      if (!stop) setElapsed(0)
+      updateState(stop ? 'stopped' : 'recording')
+      notify('info', stop ? '已停止模拟录制' : '已开始模拟录制')
+      return
     }
-    setRecording(!recording)
-  }, [recording, notify])
+    if (loading || loadError) return
+    operation.current = true
+    setRecordBusy(true)
+    const id = sessionId ?? newSessionId()
+    if (!sessionId) changeSession(id)
+    if (!stop) setElapsed(0)
+    try {
+      const status = stop
+        ? await api.stopRecord(id)
+        : await api.startRecord(id, RECORD_INTERVAL_MS / 1000, exclusionsFor(liveExclusions))
+      if (current(id)) {
+        updateState(status.state)
+        if (!stop && status.state === 'recording') notify('info', '本地录制已开始')
+      }
+    } catch (error) {
+      if (current(id)) {
+        // A timed-out request may already have reached the recorder.
+        if (!(error instanceof ApiError)) {
+          updateState(stop ? 'recording' : 'stopping')
+        }
+        notify('error', apiErrorMessage(error))
+      }
+    } finally {
+      operation.current = false
+      setRecordBusy(false)
+    }
+  }
 
-  const toggleBlacklist = useCallback(
-    (app: BlacklistApp) => {
-      const on = !blacklist[app]
-      notify(on ? 'success' : 'warn', on ? `已屏蔽「${app}」，该应用画面不会被采集` : `已解除「${app}」屏蔽，请注意隐私风险`)
-      setBlacklist((b) => ({ ...b, [app]: on }))
-    },
-    [blacklist, notify],
-  )
+  const toggleBlacklist = (app: BlacklistApp) => {
+    if (operation.current || isActive(recordStateRef.current)) return
+    const set = mock ? setMockExclusions : setLiveExclusions
+    set((previous) => ({ ...previous, [app]: !previous[app] }))
+  }
 
-  // 一键遗忘最近 5 分钟：物理删除时间轴末尾 2 条事件
-  const forgetRecent = useCallback(() => {
-    const ids = [...raw]
-      .sort((a, b) => timeToSec(a.time) - timeToSec(b.time))
-      .slice(-2)
-      .map((e) => e.event_id)
-    if (!ids.length) return notify('info', '时间轴为空，没有可遗忘的记忆')
-    const gone = api.forgetRecent(ids)
-    const remaining = raw.filter((e) => !gone.includes(e.event_id))
-    setRaw(remaining)
-    setSelectedId((cur) => (cur !== null && gone.includes(cur) ? remaining[remaining.length - 1]?.event_id ?? null : cur))
-    notify('error', `已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
-  }, [raw, notify])
+  const forgetRecent = async () => {
+    if (operation.current || isActive(recordStateRef.current)) return
+    if (mock) {
+      const list = rawRef.current
+      const count = list.slice().sort((a, b) => timeToSec(a.time) - timeToSec(b.time)).slice(-2).length
+      if (!count) return notify('info', '时间轴为空')
+      const removed = api.mockForgetRecent(count)
+      showEvents(list.filter((event) => !removed.includes(event.event_id)))
+      setRevision((value) => value + 1)
+      notify('info', '已移除 ' + removed.length + ' 条模拟记忆')
+      return
+    }
+    if (!sessionId) return
+    operation.current = true
+    setForgetBusy(true)
+    try {
+      const result = await api.forgetRecent(sessionId)
+      if (!current(sessionId)) return
+      showEvents(rawRef.current.filter((event) => !result.deleted_event_ids.includes(event.event_id)))
+      if (result.deleted_events || result.deleted_files || result.deleted_asr_segments) {
+        notify(result.wal_truncated ? 'success' : 'warn',
+          '已删除 ' + result.deleted_events + ' 条采集记录和 ' + result.deleted_files + ' 个文件'
+          + (result.wal_truncated ? '' : '。SQLite 正被读取，关闭其它读取程序后可重试清理'))
+      } else {
+        notify('info', '最近五分钟没有可删除的数据')
+      }
+    } catch (error) {
+      if (current(sessionId)) notify('error', apiErrorMessage(error))
+    } finally {
+      if (current(sessionId)) {
+        // The database may already have changed when the OS refuses a file unlink.
+        setRevision((value) => value + 1)
+        await reload(sessionId)
+      }
+      operation.current = false
+      setForgetBusy(false)
+    }
+  }
 
   return {
-    events, loading, hours, forgetPos, setForgetPos, selectedId, setSelectedId, selected, flashId,
-    recording, elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent,
-    toggleStar, jumpTo, reload, attention,
+    events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
+    selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
+    recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
+    elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload, attention,
   }
 }

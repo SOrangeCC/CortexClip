@@ -117,6 +117,46 @@ export interface ProactiveHint {
   similarity: number
 }
 
+export interface CaptureSession {
+  session_id: string
+  events: number
+  start_ms: number | null
+  end_ms: number | null
+}
+
+export type RecordState = 'idle' | 'recording' | 'stopping' | 'indexing' | 'stopped' | 'failed'
+
+export interface RecordStatus {
+  session_id: string
+  state: RecordState
+  capture?: { elapsed_seconds: number; audio: boolean; warnings: string[] }
+  warnings?: string[]
+  error?: string
+}
+
+export interface CaptureExclusions {
+  exclude_processes: string[]
+  exclude_window_titles: string[]
+}
+
+export interface ExportStatus {
+  session_id: string
+  state: 'idle' | 'exporting' | 'ready' | 'failed'
+  download_url?: string
+  clips?: number
+  events?: number
+  warning?: string
+  error?: string
+}
+
+export interface DeleteRecentResult {
+  deleted_event_ids: number[]
+  deleted_events: number
+  deleted_files: number
+  deleted_asr_segments: number
+  wal_truncated: boolean
+}
+
 export type ToastTone = 'info' | 'success' | 'warn' | 'error'
 
 export interface ToastMsg {

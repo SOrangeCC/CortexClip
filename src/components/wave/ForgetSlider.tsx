@@ -11,20 +11,20 @@ interface Props {
 export function ForgetSlider({ pos, hours, onChange }: Props) {
   const fill = (pos / (FORGET_STOPS.length - 1)) * 100
   return (
-    <div className="cc-forget glass w-[300px] max-w-full shrink-0 rounded-xl px-3 py-2">
+    <div className="cc-forget w-[330px] max-w-full shrink-0 rounded-[14px] bg-fill px-4 py-3">
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-slate-200">
-          <Clock size={13} className="text-cyanx" />
+        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
+          <Clock size={13} strokeWidth={1.8} className="text-label2" />
           艾宾浩斯遗忘时间模拟
         </div>
-        <span className="rounded-md bg-cyanx/10 px-2 py-0.5 font-mono text-[11px] text-cyanx">
+        <span className="rounded-full bg-track px-2 py-0.5 text-[12px] tabular-nums text-label">
           t = {hoursLabel(hours)}
         </span>
       </div>
-      <div className="relative mt-3 h-5">
-        <div className="absolute left-0 right-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-white/10" />
+      <div className="relative mt-3 h-6">
+        <div className="absolute left-0 right-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-track" />
         <div
-          className="absolute left-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-gradient-to-r from-cyanx to-violetx"
+          className="absolute left-0 top-1/2 h-[4px] -translate-y-1/2 rounded-full bg-accent"
           style={{ width: `${fill}%` }}
         />
         <input
@@ -38,7 +38,7 @@ export function ForgetSlider({ pos, hours, onChange }: Props) {
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         />
         <div
-          className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-cyanx bg-void shadow-[0_0_12px_#22D3EE]"
+          className="pointer-events-none absolute top-1/2 h-[22px] w-[22px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_2px_6px_rgba(0,0,0,.3),0_0_0_0.5px_rgba(0,0,0,.1)]"
           style={{ left: `${fill}%` }}
         />
       </div>
@@ -46,16 +46,17 @@ export function ForgetSlider({ pos, hours, onChange }: Props) {
         {FORGET_STOPS.map((s, i) => (
           <button
             key={s.label}
+            type="button"
             onClick={() => onChange(i)}
-            className={`rounded px-1 text-[10.5px] transition-colors ${
-              Math.abs(pos - i) < 0.5 ? 'text-cyanx' : 'text-slate-500 hover:text-slate-300'
+            className={`rounded px-1 text-[11px] transition-colors ${
+              Math.abs(pos - i) < 0.5 ? 'font-semibold text-label' : 'text-label2 hover:text-label'
             }`}
           >
             {s.label}
           </button>
         ))}
       </div>
-      <div className="mt-2 flex items-start gap-1.5 text-[10.5px] leading-snug text-slate-500">
+      <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-snug text-label2">
         <Info size={11} className="mt-px shrink-0" />
         <span>未星标记忆沿遗忘曲线衰减变暗，星标记忆保持 100% 强度</span>
       </div>

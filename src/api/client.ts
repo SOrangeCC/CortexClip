@@ -1,62 +1,85 @@
 import type {
+  CaptureExclusions,
+  CaptureSession,
   ConsolidateResult,
+  DeleteRecentResult,
+  ExportStatus,
   GraphData,
   MemoryEvent,
   ProactiveHint,
   RecallResult,
+  RecordStatus,
   StarResult,
-  ToastTone,
 } from '../types'
+import { timeToSec } from '../lib/time'
 import { mockBackend } from './mockBackend'
 
-export const SESSION_ID = 'demo-session-001'
+export const apiConfig = { BASE_URL: 'http://127.0.0.1:8000' }
 
-// MOCK_MODE=true 使用本地状态；false 请求 FastAPI 后端
-export const apiConfig = { MOCK_MODE: true, BASE_URL: 'http://127.0.0.1:8000' }
-
-let notify: (tone: ToastTone, text: string) => void = () => {}
-let onFallback: () => void = () => {}
-
-export const bindApi = (n: (tone: ToastTone, text: string) => void, fallback: () => void): void => {
-  notify = n
-  onFallback = fallback
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
 }
 
-const delay = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms))
+export function apiErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 503) return '后端暂时无法完成操作，请释放占用的文件后重试'
+    return error.message
+  }
+  if (error instanceof Error && error.name === 'AbortError') return '本地服务响应超时，请重试'
+  return '无法连接本地服务，请确认 127.0.0.1:8000 正在运行，并从本地网页打开终端'
+}
 
-async function http<T>(path: string, init?: RequestInit): Promise<T> {
+const sessionRoute = (id: string) => '/api/sessions/' + encodeURIComponent(id)
+
+async function http<T>(path: string, init?: RequestInit, expectedSession?: string): Promise<T> {
   const ctrl = new AbortController()
   const timer = window.setTimeout(() => ctrl.abort(), 4000)
   try {
-    const res = await fetch(`${apiConfig.BASE_URL}/api/sessions/${SESSION_ID}${path}`, {
+    const res = await fetch(apiConfig.BASE_URL + path, {
       ...init,
+      cache: 'no-store',
       signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+      headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    if (!res.ok) {
+      const data: { detail?: unknown } = await res.json().catch(() => ({}))
+      throw new ApiError(res.status, typeof data.detail === 'string' ? data.detail : '本地服务返回 HTTP ' + res.status)
+    }
+    const resolved = res.headers.get('X-Cortex-Session')
+    if (expectedSession && resolved && decodeURIComponent(resolved) !== expectedSession) {
+      throw new ApiError(404, '该会话已不可用，请重新选择会话')
+    }
     return (await res.json()) as T
   } finally {
     window.clearTimeout(timer)
   }
 }
 
-// Live 请求失败时提示用户，并自动回退到 Mock，保证演示不中断
-async function call<T>(label: string, live: () => Promise<T>, mock: () => T): Promise<T> {
-  if (apiConfig.MOCK_MODE) {
-    await delay(120)
-    return mock()
-  }
-  try {
-    return await live()
-  } catch {
-    apiConfig.MOCK_MODE = true
-    onFallback()
-    notify('warn', `Live 后端不可用（${label}），已自动回退 Mock 模式`)
-    return mock()
-  }
+function sessionHttp<T>(sessionId: string, path: string, init?: RequestInit): Promise<T> {
+  return http(sessionRoute(sessionId) + path, init, sessionId)
 }
 
-const normalize = (raw: Partial<MemoryEvent> & { event_id: number }): MemoryEvent => ({
+function post(body: unknown): RequestInit {
+  return { method: 'POST', body: JSON.stringify(body) }
+}
+
+export type MemoryContext = { mock: boolean; sessionId: string | null }
+
+function query<T>(context: MemoryContext, live: (sessionId: string) => Promise<T>, mock: () => T): Promise<T> {
+  if (context.mock) return Promise.resolve(mock())
+  if (!context.sessionId) return Promise.reject(new ApiError(404, '请先选择或录制一个会话'))
+  return live(context.sessionId)
+}
+
+type TimelineEvent = Omit<Partial<MemoryEvent>, 'frame_path' | 'asr'> & {
+  event_id: number
+  frame_path?: string | null
+  asr?: { t: number | string; text: string }[]
+}
+
+const normalize = (raw: TimelineEvent): MemoryEvent => ({
   time: '00:00:00',
   app: '桌面',
   window_title: '',
@@ -68,57 +91,55 @@ const normalize = (raw: Partial<MemoryEvent> & { event_id: number }): MemoryEven
   base_strength: raw.memory_strength ?? 0.3,
   is_starred: false,
   duration: 30,
-  frame_path: '',
-  asr: [],
   breakdown: { visual: 0.3, speech: 0.3, semantic: 0.3 },
   category: 'doc',
   ...raw,
+  frame_path: raw.frame_path ?? '',
+  asr: (raw.asr ?? []).map(({ t, text }) => ({
+    t: typeof t === 'number' && Number.isFinite(t) ? Math.max(0, t)
+      : Math.max(0, timeToSec(String(t)) - timeToSec(raw.time ?? '00:00:00')),
+    text,
+  })),
 })
 
-const fetchTimeline = async (): Promise<MemoryEvent[]> => {
-  const r = await http<MemoryEvent[] | { events: MemoryEvent[] }>('/timeline')
-  return (Array.isArray(r) ? r : r.events).map(normalize)
+const fetchTimeline = async (sessionId: string): Promise<MemoryEvent[]> => {
+  const payload = await sessionHttp<TimelineEvent[] | { events: TimelineEvent[] }>(sessionId, '/timeline')
+  return (Array.isArray(payload) ? payload : payload.events).map(normalize)
 }
 
 export const api = {
-  timeline: () => call('时间轴', fetchTimeline, () => mockBackend.timeline()),
+  sessions: () => http<CaptureSession[]>('/api/sessions'),
+  timeline: fetchTimeline,
+  mockTimeline: () => mockBackend.timeline(),
+  mockRecordTick: () => mockBackend.appendLive(),
+  mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
-  recall: (query: string) =>
-    call<RecallResult>(
-      '语义召回',
-      () => http('/recall', { method: 'POST', body: JSON.stringify({ query }) }),
-      () => mockBackend.recall(query),
-    ),
+  recall: (context: MemoryContext, text: string) => query(
+    context, id => sessionHttp<RecallResult>(id, '/recall', post({ query: text })), () => mockBackend.recall(text),
+  ),
+  star: (context: MemoryContext, eventId: number, starred: boolean) => query(
+    context,
+    id => sessionHttp<StarResult>(id, '/events/' + eventId + '/star', post({ starred })),
+    () => mockBackend.star(eventId, starred),
+  ),
+  consolidate: (context: MemoryContext) => query(
+    context, id => sessionHttp<ConsolidateResult>(id, '/consolidate', post({})), () => mockBackend.consolidate(),
+  ),
+  graph: (context: MemoryContext) => query(
+    context, id => sessionHttp<GraphData>(id, '/graph'), () => mockBackend.graph(),
+  ),
+  hint: (context: MemoryContext, eventId: number) => query(
+    context, id => sessionHttp<ProactiveHint>(id, '/proactive-hint?current_event_id=' + eventId),
+    () => mockBackend.hint(eventId),
+  ),
 
-  star: (eventId: number, starred: boolean) =>
-    call<StarResult>(
-      '星标巩固',
-      () => http(`/events/${eventId}/star`, { method: 'POST', body: JSON.stringify({ starred }) }),
-      () => mockBackend.star(eventId, starred),
-    ),
-
-  graph: () => call<GraphData>('联想星图', () => http('/graph'), () => mockBackend.graph()),
-
-  consolidate: () =>
-    call<ConsolidateResult>(
-      '睡眠巩固',
-      () => http('/consolidate', { method: 'POST', body: JSON.stringify({}) }),
-      () => mockBackend.consolidate(),
-    ),
-
-  hint: (currentEventId: number) =>
-    call<ProactiveHint>(
-      '主动联想',
-      () => http(`/proactive-hint?current_event_id=${currentEventId}`),
-      () => mockBackend.hint(currentEventId),
-    ),
-
-  // 录制心跳：Mock 模式追加一条新事件；Live 模式重新拉取时间轴
-  recordTick: () => call('录制同步', fetchTimeline, () => mockBackend.appendLive()),
-
-  // 一键遗忘：契约未定义删除接口，物理删除在本地数据层执行
-  forgetRecent: (ids: number[]): number[] => {
-    if (apiConfig.MOCK_MODE) return mockBackend.forgetRecent(ids.length)
-    return ids
-  },
+  startRecord: (sessionId: string, interval: number, exclusions: CaptureExclusions) =>
+    sessionHttp<RecordStatus>(sessionId, '/record/start', post({ duration: null, interval, ...exclusions })),
+  stopRecord: (sessionId: string) =>
+    sessionHttp<RecordStatus>(sessionId, '/record/stop', { method: 'POST' }),
+  recordStatus: (sessionId: string) => sessionHttp<RecordStatus>(sessionId, '/record/status'),
+  forgetRecent: (sessionId: string) =>
+    sessionHttp<DeleteRecentResult>(sessionId, '/recent?minutes=5', { method: 'DELETE' }),
+  startExport: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export'),
+  exportStatus: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export/status'),
 }

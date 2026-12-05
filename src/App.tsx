@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
-import { api, apiConfig, bindApi } from './api/client'
+import { apiConfig } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
 import { useEvents } from './state/useEvents'
 import { useHint } from './state/useHint'
@@ -20,23 +21,39 @@ import { WaveLegend, WaveTimeline } from './components/wave/WaveTimeline'
 
 export default function App() {
   const { toasts, push, dismiss } = useToasts()
-  const ev = useEvents(push)
-  const recall = useRecall()
-  const sleep = useConsolidate()
-  const hint = useHint(ev.selectedId)
   const [view, setView] = useState<ViewKey>('timeline')
-  const [mock, setMock] = useState(apiConfig.MOCK_MODE)
+  const [mock, setMock] = useState(true)
   const [graphSel, setGraphSel] = useState<number | null>(null)
+  const [theme, setTheme] = useState<ThemeMode>(initialTheme)
+  const ev = useEvents(push, mock)
+  const context = useMemo(
+    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision }),
+    [mock, ev.sessionId, ev.revision],
+  )
+  const recall = useRecall(context)
+  const sleep = useConsolidate(context, push)
+  const hint = useHint(ev.selectedId, context)
+
+  const changeTheme = (next: ThemeMode) => {
+    applyTheme(next)
+    setTheme(next)
+  }
 
   useEffect(() => {
-    bindApi(push, () => setMock(true))
-  }, [push])
+    setGraphSel(null)
+  }, [context])
+
+  useEffect(() => {
+    // A srcdoc frame can report URL origin "null" even on a localhost page.
+    if (window.parent === window) return
+    window.parent.postMessage({ type: 'cortexclip:terminal-busy', busy: !mock && ev.modeLocked }, '*')
+    return () => window.parent.postMessage({ type: 'cortexclip:terminal-busy', busy: false }, '*')
+  }, [mock, ev.modeLocked])
 
   const changeMode = (next: boolean) => {
-    apiConfig.MOCK_MODE = next
+    if (next === mock || ev.modeLocked) return
     setMock(next)
     push('info', next ? '已切换到 Mock 模式：使用本地模拟数据' : `已切换到 Live 模式：请求 ${apiConfig.BASE_URL}`)
-    void ev.reload()
   }
 
   const goTimeline = useCallback(
@@ -66,7 +83,7 @@ export default function App() {
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
 
   return (
-    <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-200">
+    <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-label">
       <TopBar
         view={view}
         onView={setView}
@@ -77,22 +94,56 @@ export default function App() {
         blacklist={ev.blacklist}
         onToggleBlacklist={ev.toggleBlacklist}
         onForget={ev.forgetRecent}
+        recordState={ev.recordState}
+        recordBusy={ev.recordBusy}
+        forgetBusy={ev.forgetBusy}
+        liveSessionId={ev.sessionId}
+        liveLoading={ev.loading || Boolean(ev.loadError)}
+        modeLocked={ev.modeLocked}
         mock={mock}
         onMode={changeMode}
+        theme={theme}
+        onTheme={changeTheme}
       />
 
       <div className="cc-workspace relative z-10 flex min-h-0 flex-1">
         <main className="cc-main flex min-w-0 flex-1 flex-col gap-3">
-          <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => setView('graph')} />
+          {mock && <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => setView('graph')} />}
+          {!mock && (
+            <div className="glass flex shrink-0 flex-wrap items-center gap-2 rounded-[14px] px-3 py-2 text-[12px]">
+              <label htmlFor="live-session" className="text-label2">录制会话</label>
+              <select
+                id="live-session"
+                value={ev.sessionId ?? ''}
+                onChange={(event) => void ev.selectSession(event.target.value || null)}
+                disabled={ev.loading || ev.modeLocked}
+                className="btn min-w-0 max-w-full text-[12px]"
+              >
+                <option value="">新建会话</option>
+                {ev.sessionId && !ev.sessions.some(session => session.session_id === ev.sessionId) && (
+                  <option value={ev.sessionId}>{ev.sessionId}</option>
+                )}
+                {ev.sessions.map(session => (
+                  <option key={session.session_id} value={session.session_id}>
+                    {session.session_id} · {session.events} 条记录
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn" disabled={ev.loading || ev.modeLocked} onClick={() => void ev.reload()}>
+                刷新
+              </button>
+              {ev.loadError && <span role="alert" className="text-coral">{ev.loadError}</span>}
+            </div>
+          )}
 
           {view === 'timeline' ? (
             <>
-              <section className="cc-timeline glass flex min-h-[210px] flex-[0.84] flex-col rounded-xl p-3.5">
+              <section className="cc-timeline glass flex min-h-[236px] flex-[0.92] flex-col rounded-[20px] p-4">
                 <div className="cc-timeline-head mb-2 flex items-start justify-between gap-4">
                   <div>
-                    <h1 className="text-[18px] font-semibold text-slate-100">脑电波记忆时间轴</h1>
-                    <p className="mb-1.5 mt-0.5 text-[11px] text-slate-500">
-                      共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 与星图、召回联动
+                    <h1 className="text-[17px] font-semibold tracking-tight text-label">脑电波记忆时间轴</h1>
+                    <p className="mb-2 mt-0.5 text-[12px] text-label2">
+                      共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 左右两侧与星图、召回联动
                     </p>
                     <WaveLegend />
                   </div>
@@ -107,12 +158,21 @@ export default function App() {
                 </div>
               </section>
               <section className="cc-detail min-h-0 flex-1">
-                <EventDetail event={ev.selected} onToggleStar={(id) => void ev.toggleStar(id)} onNotify={(m) => push('success', m)} />
+                <EventDetail
+                  key={ev.revision}
+                  event={ev.selected}
+                  liveSessionId={ev.sessionId}
+                  mock={mock}
+                  exportAllowed={!ev.modeLocked && !ev.loading}
+                  onToggleStar={(id) => void ev.toggleStar(id)}
+                  onNotify={(m) => push('success', m)}
+                />
               </section>
             </>
           ) : (
-            <section className="cc-graph glass min-h-0 flex-1 rounded-xl">
-              <MemoryGraph events={ev.events} selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
+            <section className="cc-graph glass min-h-0 flex-1 rounded-[20px]">
+              <MemoryGraph key={mock ? 'mock' : ev.sessionId ?? 'live'} events={ev.events} context={context}
+                selectedId={graphSel} onSelect={setGraphSel} onJump={goTimeline} />
             </section>
           )}
         </main>

@@ -92,8 +92,8 @@ The session routes below are relative to `/api/sessions/{session_id}`.
 | Export | `GET /export` starts a background job and returns 202. Poll `GET /export/status` for `ready`, the local ZIP path, and `download_url`. The download is available from the same service run. Clips use captured keyframes and available audio. |
 | Forget recent | `DELETE /recent?minutes=5` removes the last five minutes of captured evidence. A JSON body with `since_ms` supports an explicit millisecond cutoff. An overlapping audio chunk is removed in full, and the generated pack is invalidated. If the OS locks a file, the API returns 503 and withholds the affected files until the deletion can be retried. |
 
-The existing frontend's Live recording, export, and privacy buttons still need
-to call these control routes. The routes work directly through HTTP now.
+The frontend's Live mode uses the listed session IDs for recording, export and
+deletion. Run the frontend on a localhost HTTP port with the API on port 8000.
 
 Window exclusions match the foreground executable name (the `.exe` suffix is
 optional) or a literal substring of its title, ignoring case. For example

@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { apiConfig } from '../../api/client'
 import type { EventKind, MemoryEvent } from '../../types'
 import { Traceback2Preview, EditPreview, ScalePreview } from './CodePreviews'
 import { DocsPreview } from './DocsPreview'
@@ -28,12 +27,12 @@ const BY_KIND: Record<EventKind, () => ReactElement> = {
 interface Props {
   event: Pick<MemoryEvent, 'kind' | 'frame_path' | 'window_title'>
   className?: string
+  mock?: boolean
 }
 
 // 真实 frame_path 图片加载失败时，自动回退到事件专属的高保真 SVG 预览，页面永远没有裂图
-export function FramePreview({ event, className = '' }: Props) {
-  // The bundled demo includes a vector preview for every sample. Live events can supply an image.
-  const src = apiConfig.MOCK_MODE ? '' : event.frame_path
+export function FramePreview({ event, className = '', mock = true }: Props) {
+  const src = mock ? '' : event.frame_path
   const [broken, setBroken] = useState(!src)
 
   useEffect(() => {
@@ -53,9 +52,11 @@ export function FramePreview({ event, className = '' }: Props) {
           draggable={false}
         />
       )}
-      <div className="absolute inset-0">
-        <Fallback />
-      </div>
+      {mock ? (
+        <div className="absolute inset-0"><Fallback /></div>
+      ) : (!src || broken) && (
+        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-slate-400">截图不可用</div>
+      )}
     </div>
   )
 }

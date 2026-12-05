@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
-import { api } from '../../api/client'
+import { api, type MemoryContext } from '../../api/client'
 import { useSize } from '../../lib/useSize'
 import { clamp } from '../../lib/theme'
 import { AnchoredGraphCard } from './AnchoredGraphCard'
@@ -15,6 +15,7 @@ import { SolidStar } from './SolidStar'
 
 interface Props {
   events: MemoryEvent[]
+  context: MemoryContext
   selectedId: number | null
   onSelect: (id: number | null) => void
   onJump: (id: number) => void
@@ -30,7 +31,7 @@ function zoomAt(view: View, factor: number, x: number, y: number): View {
   return { k, tx: x - (x - view.tx) * k / view.k, ty: y - (y - view.ty) * k / view.k }
 }
 
-export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
+export function MemoryGraph({ events, context, selectedId, onSelect, onJump }: Props) {
   const { panelRef, expanded, toggleFullscreen } = useAtlasFullscreen()
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
@@ -71,9 +72,9 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
 
   useEffect(() => {
     let alive = true
-    void api.graph().then(g => { if (alive) setGraph(g) })
+    void api.graph(context).then(g => { if (alive) setGraph(g) })
     return () => { alive = false }
-  }, [idKey])
+  }, [context, idKey])
   useEffect(() => {
     const timer = window.setTimeout(() => setSky(skyTexture()), 0)
     return () => window.clearTimeout(timer)

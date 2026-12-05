@@ -38,16 +38,16 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
   }
 
   return (
-    <aside className="cc-recall-pane flex min-h-0 shrink-0 flex-col gap-3.5">
+    <aside className="cc-recall-pane bar flex min-h-0 shrink-0 flex-col gap-3.5 border-l-[0.5px] border-sep">
       <AttentionBars items={attention} />
 
       <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-2 text-[17px] font-semibold text-slate-100">
-          <BrainCircuit size={17} className="text-violetx" />
+        <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
+          <BrainCircuit size={14} strokeWidth={1.8} className="text-label2" />
           模糊语义召回
         </h2>
-        <button onClick={onClear} title="清空对话" className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200">
-          <Trash2 size={13} />
+        <button type="button" onClick={onClear} title="清空对话" aria-label="清空对话" className="rounded-full p-1.5 text-label2 hover:bg-fill hover:text-label">
+          <Trash2 size={13} strokeWidth={1.8} />
         </button>
       </div>
 
@@ -55,12 +55,12 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
         {messages.map((m) =>
           m.role === 'user' ? (
             <div key={m.id} className="animate-fadeUp flex justify-end">
-              <div className="max-w-[88%] rounded-2xl rounded-br-sm bg-cyanx/15 px-3 py-2 text-[12.5px] leading-snug text-cyan-50">{m.text}</div>
+              <div className="max-w-[88%] rounded-[18px] rounded-br-[5px] bg-accent px-3.5 py-2 text-[13px] leading-snug text-white">{m.text}</div>
             </div>
           ) : (
             <div key={m.id} className="animate-fadeUp space-y-2">
-              <div className="rounded-2xl rounded-bl-sm border border-white/10 bg-white/5 px-3 py-2.5">
-                {m.pending ? <MemoryLoader>正在检索相关记忆…</MemoryLoader> : <p className="text-[12.5px] leading-relaxed text-slate-200">{m.text}</p>}
+              <div className="max-w-[94%] rounded-[18px] rounded-bl-[5px] bg-bubble px-3.5 py-2.5">
+                {m.pending ? <MemoryLoader>正在检索相关记忆…</MemoryLoader> : <p className="text-[13px] leading-relaxed text-label">{m.text}</p>}
               </div>
               {m.hits && m.hits.length > 0 && (
                 <div className="space-y-1.5">
@@ -77,8 +77,9 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
 
       <div className="flex flex-col gap-1.5">
         {DEMO_PHRASES.map((q) => (
-          <button key={q} disabled={busy} onClick={() => send(q)} className="chip w-full justify-start rounded-lg px-2.5 py-1.5 text-left text-[11.5px] hover:border-cyanx/50 hover:text-cyanx disabled:opacity-50">
-            <CornerDownLeft size={12} className="shrink-0 text-violetx" />{q}
+          <button key={q} type="button" disabled={busy} onClick={() => send(q)} className="chip w-full justify-start rounded-[12px] px-3 py-1.5 text-left text-[12.5px] disabled:opacity-50">
+            <CornerDownLeft size={12} className="shrink-0 text-label2" />
+            {q}
           </button>
         ))}
       </div>
