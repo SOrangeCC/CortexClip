@@ -7,6 +7,7 @@ import type {
   GraphData,
   HardwareDecayResult,
   HardwareStatus,
+  HardwareSyncSnapshot,
   MemoryEvent,
   ProactiveHint,
   RecallResult,
@@ -148,5 +149,35 @@ export const api = {
     http<HardwareStatus>(
       sessionId ? '/api/hardware/status?session_id=' + encodeURIComponent(sessionId) : '/api/hardware/status',
     ),
+  hardwareSync: async (sessionId?: string): Promise<HardwareSyncSnapshot> => {
+    const path = sessionId
+      ? '/api/hardware/status?session_id=' + encodeURIComponent(sessionId)
+      : '/api/hardware/status'
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 4000)
+    try {
+      const res = await fetch(apiConfig.BASE_URL + path, {
+        cache: 'no-store',
+        signal: ctrl.signal,
+      })
+      if (!res.ok) {
+        const data: { detail?: unknown } = await res.json().catch(() => ({}))
+        throw new ApiError(res.status, typeof data.detail === 'string' ? data.detail : '本地服务返回 HTTP ' + res.status)
+      }
+      const status = (await res.json()) as HardwareStatus
+      const rawSeq = Number(res.headers.get('X-Cortex-Hardware-Seq') ?? '0')
+      const resolvedSession = res.headers.get('X-Cortex-Session')
+      return {
+        status,
+        seq: Number.isFinite(rawSeq) ? rawSeq : 0,
+        action: res.headers.get('X-Cortex-Hardware-Action') ?? '',
+        sessionId: resolvedSession ? decodeURIComponent(resolvedSession) : null,
+      }
+    } finally {
+      window.clearTimeout(timer)
+    }
+  },
+  hardwareSelectSession: (sessionId: string | null) =>
+    http<{ session_id: string | null }>('/api/hardware/session', post({ session_id: sessionId })),
   hardwareDecay: (delta: 1 | -1) => http<HardwareDecayResult>('/api/hardware/decay', post({ delta })),
 }

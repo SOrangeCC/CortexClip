@@ -22,7 +22,14 @@ from . import search
 from .jobs import Jobs
 from .memory_pack import pack_path
 from .privacy import delete_recent
-from .schemas import DeleteRecentRequest, HardwareDecayRequest, RecallRequest, RecordRequest, StarRequest
+from .schemas import (
+    DeleteRecentRequest,
+    HardwareDecayRequest,
+    HardwareSessionRequest,
+    RecallRequest,
+    RecordRequest,
+    StarRequest,
+)
 from .store import Sessions, media_file, session_name
 
 ACTIVE_RECORDING = {"recording", "stopping", "indexing"}
@@ -64,6 +71,9 @@ def create_app(root: Path | None = None) -> FastAPI:
     override_mode: str | None = None
     override_until: float = 0.0
     override_msg: str = ""
+    hardware_seq: int = 0
+    hardware_action: str = ""
+    ui_session_id: str | None = None
 
     def set_hardware_mode(mode: str, msg: str, duration: float = HARDWARE_OVERRIDE_SECONDS) -> None:
         nonlocal override_mode, override_until, override_msg
@@ -71,6 +81,55 @@ def create_app(root: Path | None = None) -> FastAPI:
             override_mode = mode
             override_msg = msg
             override_until = time.monotonic() + duration
+
+    def is_browser_request(request: Request) -> bool:
+        return bool(re.fullmatch(LOCAL_ORIGIN, request.headers.get("origin", "")))
+
+    def record_hardware_action(request: Request, action: str) -> None:
+        nonlocal hardware_seq, hardware_action
+        if is_browser_request(request):
+            return
+        with hardware_lock:
+            hardware_seq += 1
+            hardware_action = action
+
+    def resolve_active_hardware_reader(requested_session_id: str | None = None):
+        if requested_session_id is not None:
+            try:
+                sanitized = session_name(requested_session_id)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            try:
+                reader = sessions.resolve(sanitized, fallback=(sanitized == "demo-session-001"))
+                return reader, reader.session_id
+            except FileNotFoundError:
+                return None, sanitized
+
+        capture_id = jobs.capture_id
+        if capture_id:
+            try:
+                reader = sessions.open(capture_id)
+                return reader, reader.session_id
+            except FileNotFoundError:
+                return None, capture_id
+
+        with hardware_lock:
+            selected = ui_session_id
+        if selected:
+            try:
+                reader = sessions.open(selected)
+                return reader, reader.session_id
+            except FileNotFoundError:
+                pass
+
+        available = sessions.available()
+        if available:
+            try:
+                reader = sessions.open(available[0]["session_id"])
+                return reader, reader.session_id
+            except FileNotFoundError:
+                pass
+        return None, None
 
     @asynccontextmanager
     async def lifespan(app):
@@ -105,7 +164,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         allow_origin_regex=LOCAL_ORIGIN,
         allow_methods=["GET", "HEAD", "POST", "DELETE"],
         allow_headers=["Content-Type"],
-        expose_headers=["X-Cortex-Session"],
+        expose_headers=["X-Cortex-Session", "X-Cortex-Hardware-Seq", "X-Cortex-Hardware-Action"],
     )
     prefix = "/api/sessions/{session_id}"
 
@@ -156,7 +215,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         return search.recall(body.query, session(session_id, response).timeline())
 
     @app.post(prefix + "/events/{event_id}/star")
-    def star(session_id: str, event_id: str, body: StarRequest, response: Response):
+    def star(session_id: str, event_id: str, body: StarRequest, request: Request, response: Response):
         try:
             reader = session(session_id, response, fallback=False, allow_demo_alias=True)
             if event_id == "latest":
@@ -166,7 +225,9 @@ def create_app(root: Path | None = None) -> FastAPI:
                     target_id = int(event_id)
                 except ValueError as exc:
                     raise HTTPException(422, "Invalid event_id") from exc
-            return reader.star(target_id, body.starred)
+            result = reader.star(target_id, body.starred)
+            record_hardware_action(request, f"star:{reader.session_id}:{target_id}")
+            return result
         except KeyError as exc:
             raise HTTPException(404, "Memory event not found") from exc
 
@@ -184,6 +245,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             # The existing localhost frontend shows ratio as a percentage.
             stats["ratio"] = stats["redundancy_percent"]
         set_hardware_mode("SLEEP", "SLEEP CONSOLIDATE")
+        record_hardware_action(request, f"sleep:{reader.session_id}")
         return result
 
     @app.get(prefix + "/proactive-hint")
@@ -275,7 +337,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         return _MemoryPackResponse(path, reader.session_id, jobs, headers)
 
     @app.delete(prefix + "/recent")
-    def recent(session_id: str, response: Response,
+    def recent(session_id: str, request: Request, response: Response,
                body: Annotated[DeleteRecentRequest | None, Body()] = None,
                minutes: Annotated[float, Query(gt=0, allow_inf_nan=False)] = 5):
         reader = session(session_id, response, fallback=False)
@@ -292,35 +354,32 @@ def create_app(root: Path | None = None) -> FastAPI:
                 raise HTTPException(503, "A media file is locked. Retry to finish physical deletion.") from exc
             jobs.exports.pop(reader.session_id, None)
             set_hardware_mode("PRIVACY", "PRIVACY PURGE")
+            record_hardware_action(request, f"privacy:{reader.session_id}")
             return result
 
-    @app.get("/api/hardware/status")
-    def hardware_status(session_id: str | None = Query(default=None)):
-        reader = None
-        sanitized_id: str | None = None
-        if session_id is not None:
-            try:
-                sanitized_id = session_name(session_id)
-            except ValueError as exc:
-                raise HTTPException(400, str(exc)) from exc
-            try:
-                reader = sessions.resolve(sanitized_id, fallback=(sanitized_id == "demo-session-001"))
-            except FileNotFoundError:
-                reader = None
-        else:
-            capture_id = jobs.capture_id
-            if capture_id:
+    @app.get("/api/hardware/session")
+    def hardware_get_session():
+        _, active_id = resolve_active_hardware_reader(None)
+        return {"session_id": active_id}
+
+    @app.post("/api/hardware/session")
+    def hardware_set_session(body: HardwareSessionRequest):
+        nonlocal ui_session_id
+        sanitized: str | None = None
+        if body.session_id is not None:
+            stripped = body.session_id.strip()
+            if stripped:
                 try:
-                    reader = sessions.open(capture_id)
-                except FileNotFoundError:
-                    reader = None
-            if reader is None:
-                available = sessions.available()
-                if available:
-                    try:
-                        reader = sessions.open(available[0]["session_id"])
-                    except FileNotFoundError:
-                        reader = None
+                    sanitized = session_name(stripped)
+                except ValueError as exc:
+                    raise HTTPException(400, str(exc)) from exc
+        with hardware_lock:
+            ui_session_id = sanitized
+            return {"session_id": ui_session_id}
+
+    @app.get("/api/hardware/status")
+    def hardware_status(response: Response, session_id: str | None = Query(default=None)):
+        reader, active_id = resolve_active_hardware_reader(session_id)
 
         events = reader.timeline() if reader is not None else []
         n = len(events)
@@ -332,12 +391,13 @@ def create_app(root: Path | None = None) -> FastAPI:
             else {"triggered": False, "similarity": 0.0, "related_event_id": None}
         )
         sim = max(0, min(100, round(hint_info["similarity"] * 100))) if hint_info["triggered"] else 0
-        active_id = reader.session_id if reader is not None else (sanitized_id or jobs.capture_id)
         rec_state = jobs.record_status(active_id)["state"] if active_id else "idle"
 
         with hardware_lock:
             now = time.monotonic()
             current_decay = decay_step
+            current_seq = hardware_seq
+            current_action = hardware_action
             if override_mode in {"PRIVACY", "SLEEP"} and now < override_until:
                 m = override_mode
                 msg = _ascii_short(override_msg, m)
@@ -360,6 +420,12 @@ def create_app(root: Path | None = None) -> FastAPI:
                 else:
                     msg = "CORTEX READY"
                 p = max(0, min(100, round(latest["memory_strength"] * 100))) if latest else 0
+
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Cortex-Hardware-Seq"] = str(current_seq)
+        response.headers["X-Cortex-Hardware-Action"] = current_action
+        if active_id:
+            response.headers["X-Cortex-Session"] = quote(active_id)
 
         return {
             "m": m,

@@ -365,3 +365,50 @@ def test_star_latest_event_endpoint(tmp_path, client):
     assert unstarred["event_id"] == 2
     assert unstarred["is_starred"] is False
     assert unstarred["memory_strength"] < 1.0
+
+
+def test_hardware_session_selection_and_action_headers(tmp_path, client):
+    _seed(tmp_path)
+    newer = tmp_path / "sessions" / "newer-session"
+    (newer / "frames").mkdir(parents=True)
+    with TimelineStore.open(newer / "memory.db") as store:
+        frame = "frames/frame_000001.jpg"
+        (newer / frame).write_bytes(b"\xff\xd8offline fixture\xff\xd9")
+        store.log_event(timestamp_ms=ORIGIN + 500_000, frame_path=frame, window_title="Newer Window")
+    index_session(tmp_path, "newer-session", MockVLMBackend())
+
+    assert client("GET", "/api/hardware/session")[2] == {"session_id": "newer-session"}
+    assert client("POST", "/api/hardware/session", {"session_id": ".."})[0] == 400
+    assert client("POST", "/api/hardware/session", {"session_id": "capture-api-test"})[2] == {
+        "session_id": "capture-api-test"
+    }
+    assert client("GET", "/api/hardware/session")[2] == {"session_id": "capture-api-test"}
+    status, headers, payload = client("GET", "/api/hardware/status")
+    assert status == 200
+    _assert_hardware_shape(payload)
+    assert payload["n"] == 2
+    assert headers["X-Cortex-Session"] == "capture-api-test"
+    assert headers["X-Cortex-Hardware-Seq"] == "0"
+
+    # Browser-originated writes do NOT advance X-Cortex-Hardware-Seq.
+    browser = {"Origin": "http://127.0.0.1:5173"}
+    assert client("POST", f"{PREFIX}/capture-api-test/events/latest/star", {"starred": True}, headers=browser)[0] == 200
+    assert client("POST", f"{PREFIX}/capture-api-test/consolidate", {}, headers=browser)[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status", headers=browser)
+    assert headers["X-Cortex-Hardware-Seq"] == "0"
+
+    # Non-browser (hardware bridge) writes increment seq and record action.
+    assert client("POST", f"{PREFIX}/capture-api-test/events/latest/star", {"starred": True})[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "1"
+    assert headers["X-Cortex-Hardware-Action"] == "star:capture-api-test:2"
+
+    assert client("POST", f"{PREFIX}/capture-api-test/consolidate", {})[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "2"
+    assert headers["X-Cortex-Hardware-Action"] == "sleep:capture-api-test"
+
+    assert client("DELETE", f"{PREFIX}/capture-api-test/recent?minutes=5")[0] == 200
+    _, headers, _ = client("GET", "/api/hardware/status")
+    assert headers["X-Cortex-Hardware-Seq"] == "3"
+    assert headers["X-Cortex-Hardware-Action"] == "privacy:capture-api-test"

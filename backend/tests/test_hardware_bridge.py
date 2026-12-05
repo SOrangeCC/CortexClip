@@ -20,6 +20,7 @@ import pytest
 pytest.importorskip("fastapi")
 pytest.importorskip("uvicorn")
 
+from app.api import jobs
 from app.api.server import create_app
 from app.asr.backend import FakeASRBackend
 from app.asr.capture_asr import run_asr_for_capture
@@ -228,3 +229,72 @@ def test_forward_actions_tracks_latest_session_when_unpinned_and_keeps_pinned(tm
     asyncio.run(dispatch_once("session-old", pinned=True))
     with closing(sqlite3.connect(old_dir / "memory.db")) as db:
         assert db.execute("SELECT is_starred FROM memory_state WHERE event_id = 2").fetchone() == (1,)
+
+
+def test_ble_bridge_follows_ui_selected_session(tmp_path, backend_url):
+    bridge = _load_ble_bridge()
+    old_dir = _seed(tmp_path, "session-old")
+    new_dir = _seed(tmp_path, "session-new")
+    with TimelineStore.open(new_dir / "memory.db") as store:
+        store.log_event(
+            timestamp_ms=ORIGIN + 700_000,
+            frame_path="frames/frame_000001_1796440000000.jpg",
+            window_title="Newer Session",
+        )
+
+    req = urllib.request.Request(
+        backend_url + "/api/hardware/session",
+        data=json.dumps({"session_id": "session-old"}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=2) as resp:
+        assert resp.status == 200
+
+    assert bridge.resolve_session_id(backend_url, None) == "session-old"
+
+    async def dispatch_once():
+        queue: asyncio.Queue[str] = asyncio.Queue()
+        task = asyncio.create_task(
+            bridge.forward_actions(queue, backend_url, "session-new", pinned=False)
+        )
+        try:
+            await queue.put("STAR")
+            await asyncio.wait_for(queue.join(), timeout=4)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(dispatch_once())
+    with closing(sqlite3.connect(old_dir / "memory.db")) as db:
+        assert db.execute("SELECT is_starred FROM memory_state WHERE event_id = 2").fetchone() == (1,)
+    with closing(sqlite3.connect(new_dir / "memory.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM memory_state").fetchone() == (0,)
+
+
+def test_ble_bridge_forget_5m_cooperatively_stops_active_recording(tmp_path, monkeypatch, backend_url):
+    bridge = _load_ble_bridge()
+    monkeypatch.delenv("CORTEX_VLM_ENDPOINT", raising=False)
+    monkeypatch.setenv("CORTEX_VLM_BACKEND", "mock")
+    monkeypatch.setenv("CORTEX_ASR_BACKEND", "fake")
+
+    def fake_capture(root, session_id, *, duration, interval, stop_event, **options):
+        assert stop_event.wait(3)
+        _seed(root, session_id)
+        return types.SimpleNamespace(to_dict=lambda: {"events": 2})
+
+    monkeypatch.setattr(jobs, "run_capture", fake_capture)
+    start_req = urllib.request.Request(
+        backend_url + "/api/sessions/rec-forget-test/record/start",
+        data=json.dumps({"duration": None, "interval": 1.0}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(start_req, timeout=2) as resp:
+        assert resp.status == 200
+        assert json.loads(resp.read())["state"] == "recording"
+
+    assert bridge.post_action(backend_url, "rec-forget-test", "FORGET_5M") == 200
+    status_payload = json.loads(bridge.get_status(backend_url, "rec-forget-test").decode("utf-8"))
+    assert status_payload["m"] == "PRIVACY"
+    assert status_payload["n"] == 1

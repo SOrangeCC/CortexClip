@@ -5,6 +5,8 @@ import asyncio
 import json
 import logging
 import os
+import time
+import urllib.error
 from http.client import HTTPException
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -62,6 +64,15 @@ def resolve_session_id(base, configured=None, *, fallback="demo-session-001"):
     if isinstance(configured, str) and configured.strip():
         return configured.strip()
     try:
+        with urlopen(base + "/api/hardware/session", timeout=1.5) as response:
+            selected = json.loads(response.read(8192))
+        if isinstance(selected, dict):
+            session_id = selected.get("session_id")
+            if isinstance(session_id, str) and session_id.strip():
+                return session_id.strip()
+    except (OSError, HTTPException, ValueError):
+        pass
+    try:
         with urlopen(base + "/api/sessions", timeout=2.0) as response:
             payload = json.loads(response.read(65536))
     except (OSError, HTTPException, ValueError) as error:
@@ -75,6 +86,39 @@ def resolve_session_id(base, configured=None, *, fallback="demo-session-001"):
                     return session_id.strip()
     log.warning("No capture sessions found at %s/api/sessions; falling back to %s", base, fallback)
     return fallback
+
+
+def _stop_recording_if_active(base, session, *, wait_seconds=8.0):
+    encoded = quote(session, safe="")
+    status_url = f"{base}/api/sessions/{encoded}/record/status"
+    try:
+        with urlopen(status_url, timeout=2.0) as response:
+            state = json.loads(response.read(8192)).get("state")
+    except (OSError, HTTPException, ValueError):
+        return False
+
+    if state not in {"recording", "stopping", "indexing"}:
+        return False
+
+    if state == "recording":
+        stop_req = Request(f"{base}/api/sessions/{encoded}/record/stop", data=b"", method="POST")
+        try:
+            with urlopen(stop_req, timeout=2.0):
+                pass
+        except (OSError, HTTPException):
+            return False
+
+    deadline = time.monotonic() + wait_seconds
+    while time.monotonic() < deadline:
+        try:
+            with urlopen(status_url, timeout=2.0) as response:
+                state = json.loads(response.read(8192)).get("state")
+        except (OSError, HTTPException, ValueError):
+            return False
+        if state not in {"recording", "stopping", "indexing"}:
+            return True
+        time.sleep(0.15)
+    return False
 
 
 def get_status(base, session=None):
@@ -111,8 +155,19 @@ def post_action(base, session, command):
     else:
         raise ValueError(f"Unknown hardware command {command!r}")
     request = Request(url, data=body, headers=headers, method=method)
-    with urlopen(request, timeout=2) as response:
-        return response.status
+    try:
+        with urlopen(request, timeout=2) as response:
+            return response.status
+    except urllib.error.HTTPError as exc:
+        if command == "FORGET_5M" and exc.code in {404, 409}:
+            close_exc = getattr(exc, "close", None)
+            if callable(close_exc):
+                close_exc()
+            if _stop_recording_if_active(base, session):
+                retry = Request(url, data=body, headers=headers, method=method)
+                with urlopen(retry, timeout=2) as response:
+                    return response.status
+        raise
 
 
 async def forward_actions(queue, base, session, *, pinned=False):

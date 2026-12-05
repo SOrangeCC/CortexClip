@@ -212,6 +212,33 @@ export function useEvents(notify: Notify, mock: boolean) {
     flash(id)
   }, [flash])
 
+  const refreshFromHardware = useCallback(async (opts?: { bumpRevision?: boolean; focusEventId?: number }) => {
+    if (selection.current.mock || operation.current) return
+    const id = selection.current.sessionId
+    if (!id) return
+    try {
+      const list = await api.timeline(id)
+      if (!current(id)) return
+      showEvents(list)
+      if (opts?.focusEventId !== undefined && list.some((item) => item.event_id === opts.focusEventId)) {
+        setSelectedId(opts.focusEventId)
+        flash(opts.focusEventId)
+      }
+      if (opts?.bumpRevision) {
+        setRevision((value) => value + 1)
+        const [available, status] = await Promise.all([
+          api.sessions().catch(() => null),
+          api.recordStatus(id).catch(() => null),
+        ])
+        if (!current(id)) return
+        if (available) setSessions(available)
+        if (status) updateState(status.state)
+      }
+    } catch {
+      // Ignore transient errors during hardware-triggered background refresh.
+    }
+  }, [current, flash, showEvents, updateState])
+
   const toggleStar = async (id: number) => {
     const event = rawRef.current.find((item) => item.event_id === id)
     if (!event) return
@@ -398,6 +425,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
-    elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload, attention,
+    elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
+    refreshFromHardware, attention,
   }
 }

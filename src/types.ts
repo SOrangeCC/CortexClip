@@ -181,3 +181,10 @@ export interface HardwareStatus {
 export interface HardwareDecayResult {
   decay_step: number
 }
+
+export interface HardwareSyncSnapshot {
+  status: HardwareStatus
+  seq: number
+  action: string
+  sessionId: string | null
+}

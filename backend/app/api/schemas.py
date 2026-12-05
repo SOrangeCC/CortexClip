@@ -27,3 +27,7 @@ class DeleteRecentRequest(BaseModel):
 
 class HardwareDecayRequest(BaseModel):
     delta: Literal[-1, 1]
+
+
+class HardwareSessionRequest(BaseModel):
+    session_id: str | None = None
