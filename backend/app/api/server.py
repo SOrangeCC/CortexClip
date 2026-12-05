@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -38,6 +39,11 @@ LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 DECAY_STEP_MIN = 0
 DECAY_STEP_MAX = 10
 HARDWARE_OVERRIDE_SECONDS = 4.0
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+_TERMINAL_SLOT = re.compile(
+    r'<script\s+id="terminal-document"\s+type="application/json">([\s\S]*?)</script>',
+    re.IGNORECASE,
+)
 
 
 def _ascii_short(text: str, fallback: str = "CORTEX READY", max_len: int = 20) -> str:
@@ -83,7 +89,23 @@ def create_app(root: Path | None = None) -> FastAPI:
             override_until = time.monotonic() + duration
 
     def is_browser_request(request: Request) -> bool:
-        return bool(re.fullmatch(LOCAL_ORIGIN, request.headers.get("origin", "")))
+        origin = request.headers.get("origin", "")
+        if origin and re.fullmatch(LOCAL_ORIGIN, origin):
+            return True
+        referrer = request.headers.get("referer", "")
+        if referrer:
+            try:
+                parsed = urlsplit(referrer)
+                return bool(re.fullmatch(LOCAL_ORIGIN, f"{parsed.scheme}://{parsed.netloc}"))
+            except ValueError:
+                return False
+        return False
+
+    def find_index_html() -> Path | None:
+        for candidate in (sessions.root / "index.html", sessions.root.parent / "index.html", _REPO_ROOT / "index.html"):
+            if candidate.is_file():
+                return candidate
+        return None
 
     def record_hardware_action(request: Request, action: str) -> None:
         nonlocal hardware_seq, hardware_action
@@ -197,6 +219,37 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(400, "Invalid recording directory")
         return sanitized
 
+    @app.get("/", include_in_schema=False)
+    def ui_index():
+        path = find_index_html()
+        if path is None:
+            raise HTTPException(404, "Frontend index.html not found")
+        return Response(
+            content=path.read_text(encoding="utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/terminal", include_in_schema=False)
+    def ui_terminal():
+        path = find_index_html()
+        if path is None:
+            raise HTTPException(404, "Frontend index.html not found")
+        match = _TERMINAL_SLOT.search(path.read_text(encoding="utf-8"))
+        if match is None:
+            raise HTTPException(404, "Embedded terminal document not found")
+        try:
+            document = json.loads(match.group(1))
+        except json.JSONDecodeError as exc:
+            raise HTTPException(500, "Invalid embedded terminal document") from exc
+        if not isinstance(document, str):
+            raise HTTPException(500, "Invalid embedded terminal document")
+        return Response(
+            content=document,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.get("/api/sessions")
     def list_sessions():
         return sessions.available()
@@ -207,7 +260,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         origin = str(request.base_url).rstrip("/")
         # The existing browser player consumes clip-relative seconds. The
         # standalone JSON contract uses local HH:MM:SS for transcript times.
-        player_offsets = bool(re.fullmatch(LOCAL_ORIGIN, request.headers.get("origin", "")))
+        player_offsets = is_browser_request(request)
         return reader.timeline(origin, player_offsets=player_offsets)
 
     @app.post(prefix + "/recall")
@@ -240,7 +293,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         reader = session(session_id, response)
         with reader.lock:
             result = search.consolidate(reader.timeline(), reader.stats()["events"])
-        if re.fullmatch(LOCAL_ORIGIN, request.headers.get("origin", "")):
+        if is_browser_request(request):
             stats = result["compression_stats"]
             # The existing localhost frontend shows ratio as a percentage.
             stats["ratio"] = stats["redundancy_percent"]

@@ -412,3 +412,35 @@ def test_hardware_session_selection_and_action_headers(tmp_path, client):
     _, headers, _ = client("GET", "/api/hardware/status")
     assert headers["X-Cortex-Hardware-Seq"] == "3"
     assert headers["X-Cortex-Hardware-Action"] == "privacy:capture-api-test"
+
+
+def test_builtin_ui_routes_and_same_origin_referer(tmp_path, client):
+    html = (
+        '<!doctype html><html><body>'
+        '<script id="terminal-document" type="application/json">'
+        + json.dumps("<!doctype html><html><body><div>Terminal OK</div></body></html>")
+        + "</script></body></html>"
+    )
+    (tmp_path / "index.html").write_text(html, encoding="utf-8")
+
+    status, headers, body = client("GET", "/")
+    assert status == 200
+    assert "text/html" in headers.get("Content-Type", "")
+    assert b"terminal-document" in body
+
+    status, headers, body = client("GET", "/terminal")
+    assert status == 200
+    assert "text/html" in headers.get("Content-Type", "")
+    assert b"Terminal OK" in body
+
+    _seed(tmp_path)
+    same_origin = {"Referer": "http://127.0.0.1:8000/terminal"}
+    status, _, events = client("GET", f"{PREFIX}/capture-api-test/timeline", headers=same_origin)
+    assert status == 200
+    assert events[1]["asr"][0]["t"] == 0
+
+    status, _, consolidated = client("POST", f"{PREFIX}/capture-api-test/consolidate", {}, headers=same_origin)
+    assert status == 200
+    assert consolidated["compression_stats"]["ratio"] == consolidated["compression_stats"]["redundancy_percent"]
+    _, hw_headers, _ = client("GET", "/api/hardware/status")
+    assert hw_headers["X-Cortex-Hardware-Seq"] == "0"
