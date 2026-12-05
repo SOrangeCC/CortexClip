@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .asr.capture_backends import OpenAICompatASRBackend, configured_capture_asr_backend
+from .asr.capture_backends import GeminiChatASRBackend, OpenAICompatASRBackend, configured_capture_asr_backend
 from .asr.device import ASRDeviceUnavailable
 from .capture.audio_recorder import AudioInputSpec, build_segment_args, resolve_input_specs
 from .capture.screen_sampler import MssGrabber, ensure_screen_backend
@@ -175,7 +175,7 @@ def _asr(ffmpeg: str | None, ffprobe: str | None, probe: bool) -> dict:
     model = os.environ.get("CORTEX_ASR_MODEL", "")
     mode = configured_capture_asr_backend()
     if not mode:
-        return _check("degraded", "Speech recognition is disabled; set CORTEX_ASR_MODEL for Whisper CPU.")
+        return _check("degraded", "Speech recognition is optional and disabled by default; enable ASR in UI or set CORTEX_ASR_BACKEND.")
     if mode == "fake":
         return _check("degraded", "The fake ASR backend produces test text.", backend=mode)
     if mode == "whisper":
@@ -195,7 +195,15 @@ def _asr(ffmpeg: str | None, ffprobe: str | None, probe: bool) -> dict:
         except (ASRDeviceUnavailable, ValueError):
             return _check("unavailable", "Check CORTEX_ASR_ENDPOINT and its remote access setting.")
         return _model_endpoint(backend.endpoint, backend.model, backend.api_key, probe)
-    return _check("unavailable", "Set CORTEX_ASR_BACKEND to whisper, openai, qwen3, or fake.")
+    if mode in {"gemini", "gemini-audio", "chat-audio"}:
+        if not (ffmpeg and ffprobe):
+            return _check("unavailable", "Gemini capture ASR needs FFmpeg and ffprobe for MKV audio.")
+        try:
+            backend = GeminiChatASRBackend(ffmpeg=ffmpeg)
+        except (ASRDeviceUnavailable, ValueError):
+            return _check("unavailable", "Check CORTEX_ASR_ENDPOINT / CORTEX_VLM_BASE_URL and API key settings.")
+        return _model_endpoint(backend.endpoint, backend.model, backend.api_key, probe)
+    return _check("unavailable", "Set CORTEX_ASR_BACKEND to whisper, openai, gemini, qwen3, or fake.")
 
 
 def _vlm(probe: bool) -> dict:

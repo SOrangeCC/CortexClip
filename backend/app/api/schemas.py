@@ -19,6 +19,7 @@ class RecordRequest(BaseModel):
     interval: float = Field(default=3.0, gt=0, allow_inf_nan=False)
     exclude_processes: list[Exclusion] = Field(default_factory=list, max_length=32)
     exclude_window_titles: list[Exclusion] = Field(default_factory=list, max_length=32)
+    enable_asr: bool = False
 
 
 class DeleteRecentRequest(BaseModel):

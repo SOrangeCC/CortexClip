@@ -380,10 +380,17 @@ class CaptureQwenBackend(Qwen3ASRBackend):
             return self.transcribe_wav(wav, audio)
 
 
+_ASR_DISABLED_VALUES = {"off", "none", "false", "0", "disabled"}
+
+
 def configured_capture_asr_backend() -> str | None:
-    return os.environ.get("CORTEX_ASR_BACKEND") or (
-        "whisper" if os.environ.get("CORTEX_ASR_MODEL") else None
-    )
+    explicit = os.environ.get("CORTEX_ASR_BACKEND")
+    if explicit is not None:
+        cleaned = explicit.strip()
+        if not cleaned or cleaned.lower() in _ASR_DISABLED_VALUES:
+            return None
+        return cleaned
+    return "whisper" if (os.environ.get("CORTEX_ASR_MODEL") or "").strip() else None
 
 
 def create_capture_asr_backend(name: str, root: Path, session_id: str, *,

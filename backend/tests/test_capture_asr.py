@@ -186,3 +186,81 @@ def test_gemini_chat_asr_handles_silence_and_plain_text_fallback():
         "language": None,
         "segments": [{"begin_ms": 0, "end_ms": 1500, "text": "Hello world from audio"}],
     }
+
+
+def test_configured_capture_asr_backend_respects_disabled_values(monkeypatch):
+    from app.asr.capture_backends import configured_capture_asr_backend
+
+    monkeypatch.delenv("CORTEX_ASR_MODEL", raising=False)
+    monkeypatch.delenv("CORTEX_ASR_BACKEND", raising=False)
+    assert configured_capture_asr_backend() is None
+
+    monkeypatch.setenv("CORTEX_ASR_MODEL", "/tmp/model.bin")
+    for disabled in ("off", "NONE", "false", "0", "disabled", "  "):
+        monkeypatch.setenv("CORTEX_ASR_BACKEND", disabled)
+        assert configured_capture_asr_backend() is None
+
+    monkeypatch.delenv("CORTEX_ASR_BACKEND", raising=False)
+    assert configured_capture_asr_backend() == "whisper"
+
+
+def test_jobs_index_asr_is_optional_and_off_by_default(tmp_path, monkeypatch):
+    from app.api.jobs import Jobs
+
+    session_dir = tmp_path / "sessions" / "opt-asr"
+    (session_dir / "frames").mkdir(parents=True)
+    (session_dir / "audio").mkdir(parents=True)
+    frame = session_dir / "frames" / "f1.jpg"
+    frame.write_bytes(b"mock does not read frame")
+    _write_wav(session_dir / "audio" / "seg_000001_1000.wav")
+    with TimelineStore.open(session_dir / "memory.db") as store:
+        store.set_meta({"started_at_ms": 1000, "status": "stopped"})
+        store.log_event(timestamp_ms=1500, frame_path="frames/f1.jpg", window_title="Editor")
+
+    monkeypatch.setenv("CORTEX_VLM_BACKEND", "mock")
+    monkeypatch.setenv("CORTEX_ASR_BACKEND", "fake")
+
+    job_runner = Jobs(tmp_path)
+    asr_off, warnings_off, indexed_off = job_runner._index("opt-asr")
+    assert asr_off is None
+    assert warnings_off == []
+    assert indexed_off["indexed"] == 1
+    assert indexed_off["asr_segments_used"] == 0
+
+    called_backends = []
+    session_on = tmp_path / "sessions" / "opt-asr-on"
+    (session_on / "frames").mkdir(parents=True)
+    (session_on / "audio").mkdir(parents=True)
+    (session_on / "frames" / "f1.jpg").write_bytes(b"mock does not read frame")
+    _write_wav(session_on / "audio" / "seg_000001_1000.wav")
+    with TimelineStore.open(session_on / "memory.db") as store:
+        store.set_meta({"started_at_ms": 1000, "status": "stopped"})
+        store.log_event(
+            timestamp_ms=1500,
+            frame_path="frames/f1.jpg",
+            window_title="Editor",
+            audio_segment_path="audio/seg_000001_1000.wav",
+            audio_offset_ms=500,
+        )
+
+    monkeypatch.delenv("CORTEX_ASR_BACKEND", raising=False)
+    monkeypatch.delenv("CORTEX_ASR_MODEL", raising=False)
+    monkeypatch.setenv("CORTEX_VLM_BACKEND", "openai")
+    monkeypatch.setenv("CORTEX_VLM_BASE_URL", "https://api.openai-next.com")
+    monkeypatch.setenv("CORTEX_VLM_API_KEY", "test-fake-key")
+
+    from app.api import jobs as jobs_mod
+    from app.vlm.local_vlm import MockVLMBackend
+
+    monkeypatch.setattr(jobs_mod, "create_vlm_backend", lambda **_kw: MockVLMBackend())
+
+    def fake_create_asr(name, root, session_id, **kwargs):
+        called_backends.append(name)
+        return FakeASRBackend()
+
+    monkeypatch.setattr(jobs_mod, "create_capture_asr_backend", fake_create_asr)
+    asr_on, warnings_on, indexed_on = job_runner._index("opt-asr-on", enable_asr=True)
+    assert called_backends == ["gemini"]
+    assert asr_on is not None and asr_on["processed"] == 1
+    assert warnings_on == []
+    assert indexed_on["asr_segments_used"] == 1

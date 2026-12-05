@@ -56,6 +56,7 @@ export function useEvents(notify: Notify, mock: boolean) {
   const [clockRunning, setClockRunning] = useState(false)
   const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
   const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
+  const [enableAsr, setEnableAsr] = useState(false)
   const recordStateRef = useRef<RecordState>('idle')
   const clock = useRef<{ startedAt: number; stoppedAt: number | null } | null>(null)
   const operation = useRef(false)
@@ -352,7 +353,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     try {
       const status = stop
         ? await api.stopRecord(id)
-        : await api.startRecord(id, RECORD_INTERVAL_MS / 1000, exclusionsFor(liveExclusions))
+        : await api.startRecord(id, RECORD_INTERVAL_MS / 1000, exclusionsFor(liveExclusions), enableAsr)
       if (current(id)) {
         updateState(status.state)
         if (!stop && status.state === 'recording') notify('info', '本地录制已开始')
@@ -425,7 +426,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
-    elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
+    elapsed, enableAsr, setEnableAsr, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
     refreshFromHardware, attention,
   }
 }

@@ -43,6 +43,7 @@ class Jobs:
         *,
         exclude_processes: tuple[str, ...] = (),
         exclude_window_titles: tuple[str, ...] = (),
+        enable_asr: bool = False,
     ) -> dict:
         with self.lock:
             current = self.record_status(session_id)
@@ -55,22 +56,32 @@ class Jobs:
             stop = Event()
             thread = Thread(target=self._record, args=(session_id, duration, interval, stop),
                             kwargs={"exclude_processes": exclude_processes,
-                                    "exclude_window_titles": exclude_window_titles},
+                                    "exclude_window_titles": exclude_window_titles,
+                                    "enable_asr": enable_asr},
                             name=f"capture:{session_id}", daemon=True)
-            self.recordings[session_id] = dict(state="recording", stop=stop, thread=thread)
+            self.recordings[session_id] = dict(state="recording", enable_asr=enable_asr, stop=stop, thread=thread)
             self.exports.pop(session_id, None)
             self.capture_id = session_id
             thread.start()
             return self.record_status(session_id)
 
-    def _record(self, session_id: str, duration: float | None, interval: float, stop: Event, **privacy):
+    def _record(
+        self,
+        session_id: str,
+        duration: float | None,
+        interval: float,
+        stop: Event,
+        *,
+        enable_asr: bool = False,
+        **privacy,
+    ):
         try:
             capture = run_capture(self.root, session_id, duration=duration, interval=interval,
                                   stop_event=stop, ffmpeg=self.ffmpeg, segment_seconds=5, **privacy)
             with self.lock:
                 self.capture_id = None
                 self.recordings[session_id].update(state="indexing", capture=capture.to_dict())
-            asr, errors, indexed = self._index(session_id)
+            asr, errors, indexed = self._index(session_id, enable_asr=enable_asr)
             with self.lock:
                 self.recordings[session_id].update(
                     state="stopped", asr=asr, index=indexed, warnings=errors,
@@ -82,19 +93,22 @@ class Jobs:
                     self.capture_id = None
                 self.recordings[session_id].update(state="failed", error=str(exc))
 
-    def _index(self, session_id: str) -> tuple[dict | None, list[str], dict]:
+    def _index(self, session_id: str, *, enable_asr: bool = False) -> tuple[dict | None, list[str], dict]:
         warnings = []
         asr = None
-        asr_name = configured_capture_asr_backend()
-        if asr_name:
-            try:
-                backend = create_capture_asr_backend(asr_name, self.root, session_id, ffmpeg=self.ffmpeg)
-                asr = run_asr_for_capture(self.root, session_id, backend, ffprobe=self.ffprobe).to_dict()
-                warnings.extend(asr["errors"])
-            except (RuntimeError, ValueError) as exc:
-                warnings.append(str(exc))
-        else:
-            warnings.append("ASR not configured. Set CORTEX_ASR_MODEL or CORTEX_ASR_BACKEND.")
+        if enable_asr:
+            asr_name = configured_capture_asr_backend()
+            if asr_name is None and configured_vlm_backend() == "openai":
+                asr_name = "gemini"
+            if asr_name:
+                try:
+                    backend = create_capture_asr_backend(asr_name, self.root, session_id, ffmpeg=self.ffmpeg)
+                    asr = run_asr_for_capture(self.root, session_id, backend, ffprobe=self.ffprobe).to_dict()
+                    warnings.extend(asr["errors"])
+                except (RuntimeError, ValueError) as exc:
+                    warnings.append(str(exc))
+            else:
+                warnings.append("ASR enabled in UI, but no ASR backend is configured. Set CORTEX_ASR_BACKEND or CORTEX_VLM_BACKEND=openai.")
         vlm_name = configured_vlm_backend()
         try:
             backend = create_vlm_backend(backend=vlm_name, mock=vlm_name is None)
