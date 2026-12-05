@@ -10,6 +10,7 @@ import { useHint } from './state/useHint'
 import { useRecall } from './state/useRecall'
 import { useToasts } from './state/useToasts'
 import { DemoBar } from './components/DemoBar'
+import type { MascotMood } from './components/CortexLogo'
 import { ToastHost } from './components/ToastHost'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { EventDetail } from './components/detail/EventDetail'
@@ -157,6 +158,16 @@ export default function App() {
 
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
 
+  const mascotMood: MascotMood = sleep.open
+    ? 'sleep'
+    : hint.hint && hint.hint.related_event_id !== null
+      ? 'alert'
+      : recall.busy
+        ? 'thinking'
+        : ev.recording
+          ? 'recording'
+          : 'calm'
+
   return (
     <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-label">
       <TopBar
@@ -179,6 +190,7 @@ export default function App() {
         onMode={changeMode}
         theme={theme}
         onTheme={changeTheme}
+        mascotMood={mascotMood}
       />
 
       <div className="cc-workspace relative z-10 flex min-h-0 flex-1">

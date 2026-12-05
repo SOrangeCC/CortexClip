@@ -1,8 +1,9 @@
-import { Activity, ArrowLeft, Brain, Circle, Loader2, Moon, Square } from 'lucide-react'
+import { Activity, Brain, Circle, Loader2, Moon, Square } from 'lucide-react'
 import type { BlacklistApp } from '../state/useEvents'
 import type { RecordState } from '../types'
 import { mmss } from '../lib/time'
 import type { ThemeMode } from '../lib/theme'
+import { CortexLogo, type MascotMood } from './CortexLogo'
 import { ModeSwitch } from './ModeSwitch'
 import { PrivacyShield } from './PrivacyShield'
 import { ThemeSwitch } from './ThemeSwitch'
@@ -29,6 +30,7 @@ interface Props {
   onMode: (mock: boolean) => void
   theme: ThemeMode
   onTheme: (mode: ThemeMode) => void
+  mascotMood?: MascotMood
 }
 
 const TABS: Array<{ key: ViewKey; label: string; Icon: typeof Activity }> = [
@@ -45,12 +47,9 @@ export function TopBar(p: Props) {
   return (
     <header className="cc-toolbar bar relative z-40 flex shrink-0 items-center gap-4 border-b-[0.5px] border-sep">
       <button type="button" aria-label="返回首页" title="返回导览首页" disabled={!p.mock && p.modeLocked}
-        className="cc-brand group flex min-w-0 items-center gap-3 text-left disabled:opacity-60"
+        className="cc-brand group flex min-w-0 items-center gap-2.5 text-left disabled:opacity-60"
         onClick={() => window.parent.postMessage('cortexclip:close-terminal', '*')}>
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-accent text-white">
-          <Brain size={18} strokeWidth={2} className="group-hover:hidden" />
-          <ArrowLeft size={18} strokeWidth={2} className="hidden group-hover:block" />
-        </div>
+        <CortexLogo size={38} mood={p.mascotMood} className="shrink-0 transition-transform duration-200 group-hover:scale-105" />
         <div className="min-w-0 leading-tight">
           <div className="text-[14px] font-semibold text-label">CortexClip</div>
           <div className="truncate text-[11px] text-label2">端侧跨模态类脑情景记忆终端</div>

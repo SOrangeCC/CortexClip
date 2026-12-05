@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { BrainCircuit, CornerDownLeft, Trash2 } from 'lucide-react'
+import { CornerDownLeft, Trash2 } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import type { AttentionItem } from '../../lib/attention'
 import type { ChatMsg } from '../../state/useRecall'
 import { DEMO_PHRASES } from '../../lib/speech'
+import { CortexLogo, type MascotMood } from '../CortexLogo'
 import { AttentionBars } from './AttentionBars'
 import { HitCard } from './HitCard'
 import { MicButton } from './MicButton'
@@ -23,13 +24,28 @@ interface Props {
 
 export function RecallSidebar({ attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
   const [input, setInput] = useState('')
+  const [justAnswered, setJustAnswered] = useState(false)
   const historyRef = useRef<HTMLDivElement>(null)
+  const prevCountRef = useRef(messages.length)
   const byId = new Map(events.map((e) => [e.event_id, e]))
 
   useEffect(() => {
     const history = historyRef.current
     history?.scrollTo({ top: history.scrollHeight, behavior: 'smooth' })
   }, [messages])
+
+  useEffect(() => {
+    const last = messages[messages.length - 1]
+    if (!busy && last?.role === 'ai' && !last.pending && messages.length > 1 && messages.length >= prevCountRef.current) {
+      setJustAnswered(true)
+      const timer = window.setTimeout(() => setJustAnswered(false), 2000)
+      prevCountRef.current = messages.length
+      return () => window.clearTimeout(timer)
+    }
+    prevCountRef.current = messages.length
+  }, [messages, busy])
+
+  const assistantMood: MascotMood = busy ? 'thinking' : justAnswered ? 'happy' : 'calm'
 
   const send = (text: string) => {
     if (!text.trim() || busy) return
@@ -43,7 +59,7 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
 
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
-          <BrainCircuit size={14} strokeWidth={1.8} className="text-label2" />
+          <CortexLogo size={26} mood={assistantMood} className="shrink-0" />
           模糊语义召回
         </h2>
         <button type="button" onClick={onClear} title="清空对话" aria-label="清空对话" className="rounded-full p-1.5 text-label2 hover:bg-fill hover:text-label">
