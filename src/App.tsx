@@ -78,12 +78,13 @@ export default function App() {
         view={view}
         onView={setView}
         recording={ev.recording}
+        finishing={ev.finishing}
         elapsed={ev.elapsed}
         onRecord={ev.toggleRecording}
         onConsolidate={() => void sleep.run()}
         blacklist={ev.blacklist}
         onToggleBlacklist={ev.toggleBlacklist}
-        onForget={ev.forgetRecent}
+        onForget={() => void ev.forgetRecent()}
         mock={mock}
         onMode={changeMode}
         theme={theme}
@@ -116,7 +117,7 @@ export default function App() {
                 </div>
               </section>
               <section className="cc-detail min-h-0 flex-1">
-                <EventDetail event={ev.selected} onToggleStar={(id) => void ev.toggleStar(id)} onNotify={(m) => push('success', m)} />
+                <EventDetail mock={mock} event={ev.selected} onToggleStar={(id) => void ev.toggleStar(id)} onNotify={(m) => push('success', m)} />
               </section>
             </>
           ) : (

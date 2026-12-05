@@ -1,4 +1,4 @@
-import { Activity, ArrowLeft, Brain, Circle, Moon, Square } from 'lucide-react'
+import { Activity, ArrowLeft, Brain, Circle, Loader2, Moon, Square } from 'lucide-react'
 import type { BlacklistApp } from '../state/useEvents'
 import { mmss } from '../lib/time'
 import type { ThemeMode } from '../lib/theme'
@@ -12,6 +12,7 @@ interface Props {
   view: ViewKey
   onView: (v: ViewKey) => void
   recording: boolean
+  finishing: boolean
   elapsed: number
   onRecord: () => void
   onConsolidate: () => void
@@ -63,8 +64,13 @@ export function TopBar(p: Props) {
       </nav>
 
       <div className="flex shrink-0 items-center gap-2">
-        <button type="button" aria-pressed={p.recording} onClick={p.onRecord} className={`btn ${p.recording ? 'btn-tint-green' : ''}`}>
-          {p.recording ? (
+        <button type="button" aria-pressed={p.recording} disabled={p.finishing} onClick={p.onRecord} className={`btn disabled:opacity-60 ${p.recording ? 'btn-tint-green' : ''}`}>
+          {p.finishing ? (
+            <>
+              <Loader2 size={13} className="animate-spin" />
+              正在建立索引…
+            </>
+          ) : p.recording ? (
             <>
               <span className="relative flex h-2.5 w-2.5">
                 <i className="absolute inset-0 animate-breathe rounded-full bg-emeraldx" />
@@ -84,7 +90,7 @@ export function TopBar(p: Props) {
           <Moon size={14} strokeWidth={1.8} />
           模拟睡眠巩固
         </button>
-        <PrivacyShield blacklist={p.blacklist} onToggle={p.onToggleBlacklist} onForget={p.onForget} />
+        <PrivacyShield live={!p.mock} blacklist={p.blacklist} onToggle={p.onToggleBlacklist} onForget={p.onForget} />
         <ModeSwitch mock={p.mock} onChange={p.onMode} />
         <ThemeSwitch theme={p.theme} onChange={p.onTheme} />
       </div>

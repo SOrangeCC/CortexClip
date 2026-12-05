@@ -3,6 +3,7 @@ import { Banknote, ChevronDown, KeyRound, MessageCircle, ShieldCheck, Trash2, ty
 import { BLACKLIST_APPS, type BlacklistApp } from '../state/useEvents'
 
 interface Props {
+  live: boolean
   blacklist: Record<BlacklistApp, boolean>
   onToggle: (app: BlacklistApp) => void
   onForget: () => void
@@ -11,7 +12,7 @@ interface Props {
 const ICON: Record<BlacklistApp, LucideIcon> = { 微信: MessageCircle, 密码管理器: KeyRound, 银行网页: Banknote }
 
 // 隐私盾：采集黑名单开关 + 一键物理删除最近 5 分钟的记忆
-export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
+export function PrivacyShield({ live, blacklist, onToggle, onForget }: Props) {
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const box = useRef<HTMLDivElement>(null)
@@ -80,7 +81,9 @@ export function PrivacyShield({ blacklist, onToggle, onForget }: Props) {
               一键遗忘最近 5 分钟
             </button>
           )}
-          <p className="mt-2 text-[10px] leading-snug text-label2">所有数据仅保存在本机，隐私盾规则实时生效。</p>
+          <p className="mt-2 text-[10px] leading-snug text-label2">
+            {live ? '黑名单开关目前只在界面生效，后端的排除参数尚未接入。「一键遗忘」由后端执行。' : '所有数据仅保存在本机，隐私盾规则实时生效。'}
+          </p>
         </div>
       )}
     </div>

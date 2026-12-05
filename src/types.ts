@@ -124,3 +124,28 @@ export interface ToastMsg {
   tone: ToastTone
   text: string
 }
+
+// 录制 / 导出 / 遗忘：对应后端 /record/*、/export*、DELETE /recent
+export type RecordState = 'idle' | 'recording' | 'stopping' | 'indexing' | 'stopped' | 'failed'
+
+export interface RecordStatus {
+  state: RecordState
+  error?: string
+  warnings?: string[]
+}
+
+export type ExportState = 'idle' | 'exporting' | 'ready' | 'failed'
+
+export interface ExportStatus {
+  state: ExportState
+  path?: string
+  download_url?: string
+  events?: number
+  clips?: number
+  warning?: string
+  error?: string
+}
+
+export interface ForgetResult {
+  deleted_event_ids: number[]
+}

@@ -7,12 +7,13 @@ import { SalienceBars } from './SalienceBars'
 import { SlicePlayer } from './SlicePlayer'
 
 interface Props {
+  mock: boolean
   event: MemoryEvent | null
   onToggleStar: (id: number) => void
   onNotify: (msg: string) => void
 }
 
-export function EventDetail({ event, onToggleStar, onNotify }: Props) {
+export function EventDetail({ mock, event, onToggleStar, onNotify }: Props) {
   if (!event) {
     return (
       <div className="glass flex h-full items-center justify-center rounded-xl text-[12.5px] text-label2">
@@ -80,7 +81,7 @@ export function EventDetail({ event, onToggleStar, onNotify }: Props) {
             <Star size={14} strokeWidth={1.8} className={starred ? 'fill-current' : ''} />
             {starred ? '已星标巩固，点击取消' : '星标巩固（突触强化）'}
           </button>
-          <ExportPanel event={event} onDone={onNotify} />
+          <ExportPanel mock={mock} event={event} onDone={onNotify} />
         </div>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MemoryEvent } from '../types'
-import { api } from '../api/client'
+import { api, apiConfig, errorText } from '../api/client'
 import { computeAttention } from '../lib/attention'
 import { applyForgetting, hoursAt } from '../lib/forgetting'
 import { shortTime, timeToSec } from '../lib/time'
@@ -22,6 +22,7 @@ export function useEvents(notify: Notify) {
   const [flashId, setFlashId] = useState<number | null>(null)
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const [finishing, setFinishing] = useState(false)
   const [blacklist, setBlacklist] = useState<Record<BlacklistApp, boolean>>({
     微信: true,
     密码管理器: true,
@@ -95,41 +96,107 @@ export function useEvents(notify: Notify) {
     }
   }, [recording, flash, notify])
 
-  const toggleRecording = useCallback(() => {
-    if (recording) notify('info', '已暂停采集，本地时间轴保持不变')
-    else {
+  // 开始：Live 请求后端 /record/start；Mock 只在本地计时
+  const startRecording = useCallback(async () => {
+    try {
+      const st = await api.recordStart()
       setElapsed(0)
-      notify('success', '开始本地采集：屏幕 + 麦克风，数据不出设备')
+      if (st.state === 'stopping' || st.state === 'indexing') {
+        setFinishing(true)
+        return notify('info', '后端正在收尾上一次采集，完成后可再次开始')
+      }
+      setRecording(true)
+      notify('success', apiConfig.MOCK_MODE ? '开始本地采集：屏幕 + 麦克风，数据不出设备' : '已通知后端开始采集；停止后会建立索引并刷新时间轴')
+    } catch (e) {
+      notify('error', `无法开始录制：${errorText(e)}`)
     }
-    setRecording(!recording)
-  }, [recording, notify])
+  }, [notify])
+
+  // 停止：Live 下后端还要收尾并建立索引（stopping → indexing → stopped），进入 finishing 轮询
+  const stopRecording = useCallback(async () => {
+    try {
+      const st = await api.recordStop()
+      setRecording(false)
+      if (st.state === 'recording' || st.state === 'stopping' || st.state === 'indexing') {
+        setFinishing(true)
+        notify('info', '已请求停止，正在建立索引…')
+      } else {
+        notify('info', apiConfig.MOCK_MODE ? '已暂停采集，本地时间轴保持不变' : '采集已停止')
+      }
+    } catch (e) {
+      notify('error', `无法停止录制：${errorText(e)}`)
+    }
+  }, [notify])
+
+  const toggleRecording = useCallback(() => {
+    if (finishing) return
+    void (recording ? stopRecording() : startRecording())
+  }, [finishing, recording, startRecording, stopRecording])
+
+  useEffect(() => {
+    if (!finishing) return
+    let cancelled = false
+    let inFlight = false
+    const poll = async () => {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const st = await api.recordStatus()
+        if (cancelled) return
+        if (st.state === 'stopped' || st.state === 'failed' || st.state === 'idle') {
+          setFinishing(false)
+          await reload()
+          if (st.state === 'failed') notify('error', `采集或索引失败：${st.error ?? '后端未给出原因'}`)
+          else if (st.warnings?.length) notify('warn', `索引完成，但有提示：${st.warnings[0]}`)
+          else notify('success', '索引完成，时间轴已刷新')
+        }
+      } catch (e) {
+        if (cancelled) return
+        setFinishing(false)
+        notify('error', `读取录制状态失败：${errorText(e)}`)
+      } finally {
+        inFlight = false
+      }
+    }
+    const id = window.setInterval(() => void poll(), 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(id)
+    }
+  }, [finishing, reload, notify])
 
   const toggleBlacklist = useCallback(
     (app: BlacklistApp) => {
       const on = !blacklist[app]
-      notify(on ? 'success' : 'warn', on ? `已屏蔽「${app}」，该应用画面不会被采集` : `已解除「${app}」屏蔽，请注意隐私风险`)
+      const note = apiConfig.MOCK_MODE ? '' : '（后端的黑名单参数尚未接入，Live 采集不受此开关影响）'
+      notify(on ? 'success' : 'warn', (on ? `已屏蔽「${app}」，该应用画面不会被采集` : `已解除「${app}」屏蔽，请注意隐私风险`) + note)
       setBlacklist((b) => ({ ...b, [app]: on }))
     },
     [blacklist, notify],
   )
 
-  // 一键遗忘最近 5 分钟：物理删除时间轴末尾 2 条事件
-  const forgetRecent = useCallback(() => {
-    const ids = [...raw]
+  // 一键遗忘最近 5 分钟：Mock 删除时间轴末尾 2 条；Live 由后端按时间窗口物理删除画面、音频与索引
+  const forgetRecent = useCallback(async () => {
+    const ids = [...rawRef.current]
       .sort((a, b) => timeToSec(a.time) - timeToSec(b.time))
       .slice(-2)
       .map((e) => e.event_id)
     if (!ids.length) return notify('info', '时间轴为空，没有可遗忘的记忆')
-    const gone = api.forgetRecent(ids)
-    const remaining = raw.filter((e) => !gone.includes(e.event_id))
-    setRaw(remaining)
-    setSelectedId((cur) => (cur !== null && gone.includes(cur) ? remaining[remaining.length - 1]?.event_id ?? null : cur))
-    notify('error', `已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
-  }, [raw, notify])
+    try {
+      const gone = (await api.forgetRecent(ids)).deleted_event_ids
+      if (!gone.length) return notify('info', '最近 5 分钟内没有可遗忘的记忆')
+      const remaining = rawRef.current.filter((e) => !gone.includes(e.event_id))
+      setRaw(remaining)
+      setSelectedId((cur) => (cur !== null && gone.includes(cur) ? remaining[remaining.length - 1]?.event_id ?? null : cur))
+      notify('error', `已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
+    } catch (e) {
+      notify('error', `无法遗忘：${errorText(e)}`)
+    }
+  }, [notify])
 
   return {
     events, loading, hours, forgetPos, setForgetPos, selectedId, setSelectedId, selected, flashId,
-    recording, elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent,
+    recording, finishing, elapsed, toggleRecording, blacklist, toggleBlacklist, forgetRecent,
     toggleStar, jumpTo, reload, attention,
   }
 }
