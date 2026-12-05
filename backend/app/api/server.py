@@ -370,7 +370,7 @@ def create_app(root: Path | None = None) -> FastAPI:
         return sessions.available()
 
     @app.get(prefix + "/timeline")
-    def timeline(session_id: str, request: Request, response: Response):
+    def timeline(session_id: str, request: Request, response: Response, compact: bool = Query(default=False)):
         reader = session(session_id, response)
         if getattr(request.state, "showcase", False):
             origin = showcase_public_origin or str(request.base_url).rstrip("/")
@@ -382,16 +382,20 @@ def create_app(root: Path | None = None) -> FastAPI:
                     exp = int(time.time()) + 900
                     sig = sign_frame(reader.session_id, filename, exp)
                     event["frame_path"] = f"{frame_path}?exp={exp}&sig={sig}&w=480"
-            return events
+            return search.compress_events(events) if compact else events
         origin = str(request.base_url).rstrip("/")
         # The existing browser player consumes clip-relative seconds. The
         # standalone JSON contract uses local HH:MM:SS for transcript times.
         player_offsets = is_browser_request(request)
-        return reader.timeline(origin, player_offsets=player_offsets)
+        events = reader.timeline(origin, player_offsets=player_offsets)
+        return search.compress_events(events) if compact else events
 
     @app.post(prefix + "/recall")
     def recall(session_id: str, body: RecallRequest, response: Response):
-        return search.recall(body.query, session(session_id, response).timeline())
+        events = session(session_id, response).timeline()
+        if body.compact:
+            events = search.compress_events(events)
+        return search.recall_smart(body.query, events)
 
     @app.post(prefix + "/events/{event_id}/star")
     def star(session_id: str, event_id: str, body: StarRequest, request: Request, response: Response):
@@ -411,8 +415,11 @@ def create_app(root: Path | None = None) -> FastAPI:
             raise HTTPException(404, "Memory event not found") from exc
 
     @app.get(prefix + "/graph")
-    def graph(session_id: str, response: Response):
-        return search.graph(session(session_id, response).timeline())
+    def graph(session_id: str, response: Response, compact: bool = Query(default=False)):
+        events = session(session_id, response).timeline()
+        if compact:
+            events = search.compress_events(events)
+        return search.graph(events)
 
     @app.get(prefix + "/consolidate")
     def consolidate_readonly(session_id: str, response: Response):

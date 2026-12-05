@@ -77,7 +77,8 @@ class Jobs:
     ):
         try:
             capture = run_capture(self.root, session_id, duration=duration, interval=interval,
-                                  stop_event=stop, ffmpeg=self.ffmpeg, segment_seconds=5, **privacy)
+                                  stop_event=stop, ffmpeg=self.ffmpeg, segment_seconds=5,
+                                  adaptive_window=True, **privacy)
             with self.lock:
                 self.capture_id = None
                 self.recordings[session_id].update(state="indexing", capture=capture.to_dict())

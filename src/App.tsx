@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Mic } from 'lucide-react'
+import { Mic, Minimize2 } from 'lucide-react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { decayStepToForgetPos } from './lib/forgetting'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
@@ -29,8 +29,8 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(initialTheme)
   const ev = useEvents(push, mock)
   const context = useMemo(
-    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision }),
-    [mock, ev.sessionId, ev.revision],
+    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision, compact: ev.compact }),
+    [mock, ev.sessionId, ev.revision, ev.compact],
   )
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
@@ -216,6 +216,18 @@ export default function App() {
               >
                 <Mic size={13} strokeWidth={1.8} />
                 {ev.enableAsr ? '语音转写 开' : '语音转写 关'}
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={ev.compact}
+                disabled={ev.loading || ev.modeLocked}
+                onClick={() => ev.setCompact((v) => !v)}
+                title="自动将相邻的低记忆强度片段与相似内容无损合并，减少杂乱条目（已加星标与高显著关键帧始终保留）"
+                className={`btn disabled:opacity-60 ${ev.compact ? 'btn-tint-purple' : ''}`}
+              >
+                <Minimize2 size={13} strokeWidth={1.8} />
+                {ev.compact ? '记忆压缩 开' : '记忆压缩 关'}
               </button>
               {ev.loadError && <span role="alert" className="text-coral">{ev.loadError}</span>}
             </div>

@@ -8,6 +8,7 @@ import { HIGH_SALIENCE } from '../lib/theme'
 import type { Notify } from './useToasts'
 
 export const RECORD_INTERVAL_MS = 4000
+export const LIVE_CAPTURE_INTERVAL_SECONDS = 0.75
 const STATUS_INTERVAL_MS = 1200
 const FLASH_MS = 2400
 const SESSION_KEY = 'cortexclip.live-session'
@@ -57,6 +58,9 @@ export function useEvents(notify: Notify, mock: boolean) {
   const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
   const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
   const [enableAsr, setEnableAsr] = useState(false)
+  const [compact, setCompact] = useState(true)
+  const compactRef = useRef(compact)
+  compactRef.current = compact
   const recordStateRef = useRef<RecordState>('idle')
   const clock = useRef<{ startedAt: number; stoppedAt: number | null } | null>(null)
   const operation = useRef(false)
@@ -174,13 +178,13 @@ export function useEvents(notify: Notify, mock: boolean) {
           changeSession(available[0]?.session_id ?? null)
           if (selection.current.sessionId) {
             const fallback = selection.current.sessionId
-            const list = await api.timeline(fallback)
+            const list = await api.timeline(fallback, compactRef.current)
             if (latest() && current(fallback)) showEvents(list)
           }
           return
         }
         if (listed) {
-          const list = await api.timeline(id)
+          const list = await api.timeline(id, compactRef.current)
           if (latest() && current(id)) showEvents(list)
         }
       }
@@ -218,7 +222,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     const id = selection.current.sessionId
     if (!id) return
     try {
-      const list = await api.timeline(id)
+      const list = await api.timeline(id, compactRef.current)
       if (!current(id)) return
       showEvents(list)
       if (opts?.focusEventId !== undefined && list.some((item) => item.event_id === opts.focusEventId)) {
@@ -291,7 +295,7 @@ export function useEvents(notify: Notify, mock: boolean) {
         status = await api.recordStatus(sessionId)
         if (cancelled || !current(sessionId)) return
         try {
-          const list = await api.timeline(sessionId)
+          const list = await api.timeline(sessionId, compactRef.current)
           if (!cancelled && current(sessionId) && !operation.current) showEvents(list, isActive(status.state))
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 404 && isActive(status.state))) throw error
@@ -353,7 +357,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     try {
       const status = stop
         ? await api.stopRecord(id)
-        : await api.startRecord(id, RECORD_INTERVAL_MS / 1000, exclusionsFor(liveExclusions), enableAsr)
+        : await api.startRecord(id, LIVE_CAPTURE_INTERVAL_SECONDS, exclusionsFor(liveExclusions), enableAsr)
       if (current(id)) {
         updateState(status.state)
         if (!stop && status.state === 'recording') notify('info', '本地录制已开始')
@@ -422,11 +426,20 @@ export function useEvents(notify: Notify, mock: boolean) {
     }
   }
 
+  useEffect(() => {
+    if (mock || !sessionId || loading || operation.current) return
+    let cancelled = false
+    void api.timeline(sessionId, compact).then((list) => {
+      if (!cancelled && current(sessionId)) showEvents(list)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [compact, mock, sessionId, loading, current, showEvents])
+
   return {
     events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
-    elapsed, enableAsr, setEnableAsr, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
+    elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
     refreshFromHardware, attention,
   }
 }

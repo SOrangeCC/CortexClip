@@ -240,12 +240,14 @@ def build_prompt(
         "(0.0 = unchanged screen, 1.0 = completely different)\n"
         f"Aligned speech transcript: {transcript}\n\n"
         "Return ONLY one JSON object with exactly these keys:\n"
-        '  "summary": one concise sentence describing what is on screen and '
-        "what is being discussed;\n"
+        '  "summary": ONE tight, high-signal Chinese sentence (<= 45 Chinese characters) '
+        "capturing the concrete user action, topic, error, or conclusion on screen. "
+        'Never write generic UI filler such as "屏幕显示一个窗口/顶部有菜单栏";\n'
         '  "keywords": an array of 3 to 5 short technical or semantic tags;\n'
         '  "salience_hint": a number from 0.0 to 1.0 estimating how '
-        "cognitively important this moment is. Error tracebacks, code diffs, "
-        "and key diagrams should score high; an idle desktop should score low.\n"
+        "cognitively important this moment is. Errors/tracebacks/key code edits/"
+        "conclusions/diagrams score high (0.78-0.98); routine reading or minor scrolling "
+        "scores medium (0.40-0.68); static/idle/repetitive views score low (0.10-0.32).\n"
         "Do not wrap the JSON in Markdown and do not add any other text."
     )
 

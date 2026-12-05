@@ -50,6 +50,7 @@ export interface MemoryEvent {
   asr: AsrLine[]
   breakdown: SalienceBreakdown
   category: 'code' | 'doc' | 'video' | 'idle'
+  merged_count?: number
 }
 
 export interface RecallHit {
@@ -61,6 +62,7 @@ export interface RecallHit {
 export interface RecallResult {
   answer: string
   hits: RecallHit[]
+  provider?: string
 }
 
 export interface StarResult {

@@ -317,6 +317,16 @@ class FrameSample:
         return self.frame_path is not None
 
 
+DEFAULT_SAME_WINDOW_DIFF_THRESHOLD = 0.018
+DEFAULT_SAME_WINDOW_MIN_GAP_SECONDS = 1.5
+DEFAULT_WINDOW_POLL_SECONDS = 0.25
+
+
+def _window_key(window: WindowInfo) -> Tuple[int, str, str]:
+    """Stable identity of the foreground window for switch detection."""
+    return (int(window.hwnd), window.process_name.strip().casefold(), window.title.strip())
+
+
 class ScreenSampler:
     """Takes one screenshot per interval and suppresses duplicate frames."""
 
@@ -335,6 +345,10 @@ class ScreenSampler:
         sleep: Callable[[float], None] = time.sleep,
         sequence_start: int = 0,
         window_allowed: Optional[Callable[[WindowInfo], bool]] = None,
+        adaptive_window: bool = False,
+        window_poll_seconds: float = DEFAULT_WINDOW_POLL_SECONDS,
+        same_window_diff_threshold: float = DEFAULT_SAME_WINDOW_DIFF_THRESHOLD,
+        same_window_min_gap_seconds: float = DEFAULT_SAME_WINDOW_MIN_GAP_SECONDS,
     ) -> None:
         if float(interval_seconds) <= 0:
             raise ValueError("interval_seconds must be greater than zero")
@@ -351,6 +365,10 @@ class ScreenSampler:
         self.jpeg_quality = int(jpeg_quality)
         self.monitor = int(monitor)
         self.duplicate_threshold = float(duplicate_threshold)
+        self.adaptive_window = bool(adaptive_window)
+        self.window_poll_seconds = max(0.05, float(window_poll_seconds))
+        self.same_window_diff_threshold = max(0.0, float(same_window_diff_threshold))
+        self.same_window_min_gap_seconds = max(0.0, float(same_window_min_gap_seconds))
         self._grabber = grabber if grabber is not None else MssGrabber()
         self._window_provider = window_provider or foreground_window
         self._window_allowed = window_allowed
@@ -360,12 +378,15 @@ class ScreenSampler:
         self._sequence = int(sequence_start)
         self.ticks = 0
         self._previous: Optional[FrameFingerprint] = None
+        self._last_window_key: Optional[Tuple[int, str, str]] = None
+        self._last_saved_monotonic: Optional[float] = None
 
-    def capture(self) -> Optional[FrameSample]:
+    def capture(self, *, force_window_change: bool = False) -> Optional[FrameSample]:
         """Grab one frame, decide whether it changed, and persist it if it did."""
         window = self._window_provider()
         if self._window_allowed is not None and not self._window_allowed(window):
             self._previous = None
+            self._last_window_key = None
             return None
         image = self._grabber.grab(self.monitor)
         if self._window_allowed is not None:
@@ -373,13 +394,35 @@ class ScreenSampler:
             if after != window or not self._window_allowed(after):
                 image.close()
                 self._previous = None
+                self._last_window_key = None
                 return None
         fingerprint = frame_fingerprint(image)
         diff = (0.0 if self._previous is None
                 else grid_difference(self._previous.grid, fingerprint.grid))
-        duplicate = is_duplicate_frame(
-            self._previous, fingerprint, self.duplicate_threshold,
-        )
+
+        if self.adaptive_window:
+            now_mono = float(self._monotonic())
+            win_key = _window_key(window)
+            window_changed = force_window_change or (
+                self._last_window_key is not None and win_key != self._last_window_key
+            )
+            if self._previous is None or window_changed:
+                duplicate = False
+                if window_changed:
+                    diff = max(diff, 0.35)
+            else:
+                eff_threshold = max(self.duplicate_threshold, self.same_window_diff_threshold)
+                within_cooldown = (
+                    self._last_saved_monotonic is not None
+                    and (now_mono - self._last_saved_monotonic) < self.same_window_min_gap_seconds
+                )
+                duplicate = within_cooldown or (diff <= eff_threshold)
+            self._last_window_key = win_key
+        else:
+            duplicate = is_duplicate_frame(
+                self._previous, fingerprint, self.duplicate_threshold,
+            )
+
         timestamp_ms = int(round(float(self._clock()) * 1000.0))
 
         frame_path: Optional[str] = None
@@ -390,8 +433,11 @@ class ScreenSampler:
                 image, self.frames_dir / name, quality=self.jpeg_quality,
             )
             frame_path = f"{self.frames_dir.name}/{name}"
+            if self.adaptive_window:
+                self._last_saved_monotonic = float(self._monotonic())
 
-        self._previous = fingerprint
+        if not self.adaptive_window or not duplicate:
+            self._previous = fingerprint
         return FrameSample(
             timestamp_ms=timestamp_ms,
             window=window,
@@ -419,21 +465,34 @@ class ScreenSampler:
 
         started = self._monotonic()
         self.ticks = 0
+        pending_window_change = False
         while True:
             if stop_event is not None and stop_event.is_set():
                 break
             if self._monotonic() - started >= duration:
                 break
-            sample = self.capture()
+            sample = self.capture(force_window_change=pending_window_change)
+            pending_window_change = False
             self.ticks += 1
             if sample is not None:
                 sink(sample)
             deadline = started + self.ticks * self.interval_seconds
-            delay = min(deadline, started + duration) - self._monotonic()
-            if delay > 0:
+            end_wait = min(deadline, started + duration)
+            while True:
+                if stop_event is not None and stop_event.is_set():
+                    return self.ticks
+                remaining = end_wait - self._monotonic()
+                if remaining <= 0:
+                    break
+                step = min(remaining, self.window_poll_seconds) if self.adaptive_window else remaining
                 if stop_event is not None:
-                    if stop_event.wait(delay):
-                        break
+                    if stop_event.wait(step):
+                        return self.ticks
                 else:
-                    self._sleep(delay)
+                    self._sleep(step)
+                if self.adaptive_window and self._last_window_key is not None:
+                    win = self._window_provider()
+                    if (self._window_allowed is None or self._window_allowed(win)) and _window_key(win) != self._last_window_key:
+                        pending_window_change = True
+                        break
         return self.ticks

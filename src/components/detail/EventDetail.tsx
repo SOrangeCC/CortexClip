@@ -37,6 +37,11 @@ export function EventDetail({ mock, event, liveSessionId, exportAllowed, onToggl
               {eventToneName(event)}
             </span>
             <span className="text-[12px] text-label2">{KIND_LABEL[event.kind]}</span>
+            {event.merged_count && event.merged_count > 1 && (
+              <span className="rounded-full bg-fillstrong px-2 py-0.5 text-[11px] font-medium text-label2">
+                已压缩 {event.merged_count} 条
+              </span>
+            )}
             <span className="ml-auto flex items-center gap-1 text-[12px] tabular-nums text-label2">
               <Clock size={12} strokeWidth={1.8} />
               {mock && event.recorded_at === undefined ? '2026-05-16 ' : ''}{recordingTime(event)}

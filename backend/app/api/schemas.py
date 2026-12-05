@@ -8,6 +8,7 @@ Exclusion = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 class RecallRequest(BaseModel):
     query: str = Field(max_length=2000)
+    compact: bool = False
 
 
 class StarRequest(BaseModel):

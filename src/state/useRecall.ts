@@ -10,16 +10,18 @@ export interface ChatMsg {
   pending?: boolean
 }
 
-const WELCOME: ChatMsg = {
+const welcomeFor = (mock: boolean): ChatMsg => ({
   id: 1,
   role: 'ai',
-  text: '你好，我是 CortexClip 的本地记忆助手。可以用文字或语音模糊描述想找回的画面与对话，所有检索都在这台设备上完成。',
-}
+  text: mock
+    ? '你好，我是 CortexClip 的本地记忆助手。可以用文字或语音模糊描述想找回的画面与对话，所有检索都在这台设备上完成。'
+    : '你好，我是 CortexClip 记忆助手（已共享云端 Gemini 配置，不可用时自动回退本地检索）。可以直接提问，我会结合语义与时间线索帮你定位画面。',
+})
 
 const RETRIEVAL_MS = 600
 
 export function useRecall(context: MemoryContext) {
-  const [messages, setMessages] = useState<ChatMsg[]>([WELCOME])
+  const [messages, setMessages] = useState<ChatMsg[]>(() => [welcomeFor(context.mock)])
   const [busy, setBusy] = useState(false)
   const seq = useRef(2)
   const generation = useRef(0)
@@ -29,8 +31,8 @@ export function useRecall(context: MemoryContext) {
     generation.current++
     pending.current = false
     setBusy(false)
-    setMessages([WELCOME])
-  }, [])
+    setMessages([welcomeFor(context.mock)])
+  }, [context.mock])
   useEffect(clear, [context, clear])
 
   const ask = useCallback(

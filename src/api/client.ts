@@ -36,9 +36,9 @@ export function apiErrorMessage(error: unknown): string {
 
 const sessionRoute = (id: string) => '/api/sessions/' + encodeURIComponent(id)
 
-async function http<T>(path: string, init?: RequestInit, expectedSession?: string): Promise<T> {
+async function http<T>(path: string, init?: RequestInit, expectedSession?: string, timeoutMs = 4000): Promise<T> {
   const ctrl = new AbortController()
-  const timer = window.setTimeout(() => ctrl.abort(), 4000)
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
   try {
     const res = await fetch(apiConfig.BASE_URL + path, {
       ...init,
@@ -60,15 +60,15 @@ async function http<T>(path: string, init?: RequestInit, expectedSession?: strin
   }
 }
 
-function sessionHttp<T>(sessionId: string, path: string, init?: RequestInit): Promise<T> {
-  return http(sessionRoute(sessionId) + path, init, sessionId)
+function sessionHttp<T>(sessionId: string, path: string, init?: RequestInit, timeoutMs = 4000): Promise<T> {
+  return http(sessionRoute(sessionId) + path, init, sessionId, timeoutMs)
 }
 
 function post(body: unknown): RequestInit {
   return { method: 'POST', body: JSON.stringify(body) }
 }
 
-export type MemoryContext = { mock: boolean; sessionId: string | null }
+export type MemoryContext = { mock: boolean; sessionId: string | null; compact?: boolean }
 
 function query<T>(context: MemoryContext, live: (sessionId: string) => Promise<T>, mock: () => T): Promise<T> {
   if (context.mock) return Promise.resolve(mock())
@@ -105,8 +105,9 @@ const normalize = (raw: TimelineEvent): MemoryEvent => ({
   })),
 })
 
-const fetchTimeline = async (sessionId: string): Promise<MemoryEvent[]> => {
-  const payload = await sessionHttp<TimelineEvent[] | { events: TimelineEvent[] }>(sessionId, '/timeline')
+const fetchTimeline = async (sessionId: string, compact = false): Promise<MemoryEvent[]> => {
+  const suffix = compact ? '/timeline?compact=1' : '/timeline'
+  const payload = await sessionHttp<TimelineEvent[] | { events: TimelineEvent[] }>(sessionId, suffix)
   return (Array.isArray(payload) ? payload : payload.events).map(normalize)
 }
 
@@ -118,7 +119,9 @@ export const api = {
   mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
   recall: (context: MemoryContext, text: string) => query(
-    context, id => sessionHttp<RecallResult>(id, '/recall', post({ query: text })), () => mockBackend.recall(text),
+    context,
+    id => sessionHttp<RecallResult>(id, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000),
+    () => mockBackend.recall(text),
   ),
   star: (context: MemoryContext, eventId: number, starred: boolean) => query(
     context,
@@ -129,7 +132,9 @@ export const api = {
     context, id => sessionHttp<ConsolidateResult>(id, '/consolidate', post({})), () => mockBackend.consolidate(),
   ),
   graph: (context: MemoryContext) => query(
-    context, id => sessionHttp<GraphData>(id, '/graph'), () => mockBackend.graph(),
+    context,
+    id => sessionHttp<GraphData>(id, context.compact ? '/graph?compact=1' : '/graph'),
+    () => mockBackend.graph(),
   ),
   hint: (context: MemoryContext, eventId: number) => query(
     context, id => sessionHttp<ProactiveHint>(id, '/proactive-hint?current_event_id=' + eventId),

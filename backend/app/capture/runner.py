@@ -166,6 +166,10 @@ def run_capture(
     stop_event: Optional[Event] = None,
     exclude_processes: Sequence[str] = (),
     exclude_window_titles: Sequence[str] = (),
+    adaptive_window: bool = False,
+    window_poll_seconds: float = 0.25,
+    same_window_diff_threshold: float = 0.018,
+    same_window_min_gap_seconds: float = 1.5,
 ) -> CaptureSummary:
     """Capture for ``duration`` seconds and return a summary of the session."""
     root = Path(root)
@@ -294,6 +298,10 @@ def run_capture(
                 monotonic=monotonic,
                 sleep=sleep,
                 window_allowed=allow_window,
+                adaptive_window=bool(adaptive_window),
+                window_poll_seconds=float(window_poll_seconds),
+                same_window_diff_threshold=float(same_window_diff_threshold),
+                same_window_min_gap_seconds=float(same_window_min_gap_seconds),
             )
             sampler.run(float("inf") if duration is None else duration,
                         record_tick, stop_event=stop_event)
