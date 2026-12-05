@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
 import { api } from '../../api/client'
 import { useSize } from '../../lib/useSize'
-import { APP_COLOR, C, clamp } from '../../lib/theme'
+import { clamp } from '../../lib/theme'
 import { GraphCard } from './GraphCard'
-import { useForceLayout } from './useForceLayout'
+import { CHART_SIZE, useForceLayout } from './useForceLayout'
+import { skyTexture } from './starfield'
 
 interface Props {
   events: MemoryEvent[]
@@ -13,194 +15,194 @@ interface Props {
   onJump: (id: number) => void
 }
 
-interface View {
-  k: number
-  tx: number
-  ty: number
+interface View { k: number; tx: number; ty: number }
+interface Drag { nodeId: number | null; pointerId: number; x: number; y: number; view: View; moved: boolean }
+const INITIAL: View = { k: 1, tx: 0, ty: 0 }
+const half = CHART_SIZE / 2
+
+function zoomAt(view: View, factor: number, x: number, y: number): View {
+  const k = clamp(view.k * factor, .5, 2.6)
+  return { k, tx: x - (x - view.tx) * k / view.k, ty: y - (y - view.ty) * k / view.k }
 }
-
-type Drag = { kind: 'node'; id: number; moved: boolean } | { kind: 'pan'; sx: number; sy: number; tx: number; ty: number } | null
-
-const K_MIN = 0.5
-const K_MAX = 2.6
-const EDGE_COLOR = { keyword: C.cyan, causal: '#FB7185' } as const
 
 export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const [ref, { w, h }] = useSize<HTMLDivElement>()
+  const svgRef = useRef<SVGSVGElement>(null)
   const [graph, setGraph] = useState<GraphData>({ nodes: [], edges: [] })
-  const [view, setView] = useState<View>({ k: 1, tx: 0, ty: 0 })
+  const [view, setView] = useState<View>(INITIAL)
   const [hoverId, setHoverId] = useState<number | null>(null)
-  const dragRef = useRef<Drag>(null)
-  const idKey = events.map((e) => e.event_id).join(',')
+  const [edgeHint, setEdgeHint] = useState('')
+  const [sky, setSky] = useState('')
+  const gesture = useRef<Drag | null>(null)
+  const uid = 'cc-sky-' + useId().replace(/:/g, '')
+  const idKey = events.map(e => e.event_id).join(',')
+  const byId = useMemo(() => new Map(events.map(e => [e.event_id, e])), [events])
+  const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges)
+  const positions = new Map(nodes.map(n => [n.id, n]))
+  const selected = selectedId !== null ? byId.get(selectedId) : undefined
+  const focusId = hoverId ?? selected?.event_id
+  const neighbors = new Set<number>()
+  graph.edges.forEach(e => {
+    if (e.source === focusId) neighbors.add(e.target)
+    if (e.target === focusId) neighbors.add(e.source)
+  })
 
   useEffect(() => {
     let alive = true
-    void api.graph().then((g) => alive && setGraph(g))
-    return () => {
-      alive = false
-    }
+    void api.graph().then(g => { if (alive) setGraph(g) })
+    return () => { alive = false }
   }, [idKey])
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSky(skyTexture()), 0)
+    return () => window.clearTimeout(timer)
+  }, [])
 
-  const byId = useMemo(() => new Map(events.map((e) => [e.event_id, e])), [events])
-  const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges, w, h)
-  const pos = new Map(nodes.map((n) => [n.id, n]))
-  const selected = selectedId !== null ? byId.get(selectedId) ?? null : null
-  const focusId = hoverId ?? selectedId
-  const toWorld = (cx: number, cy: number) => {
-    const rect = ref.current?.getBoundingClientRect()
-    const x = cx - (rect?.left ?? 0)
-    const y = cy - (rect?.top ?? 0)
-    return { x: (x - view.tx) / view.k, y: (y - view.ty) / view.k }
-  }
+  const radius = Math.max(1, Math.min(w - 18, h - 12) / 2)
+  const cx = w / 2, cy = h / 2
+  const scale = radius / half
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const wheel = (e: WheelEvent) => {
+      const rect = svg.getBoundingClientRect()
+      const dx = e.clientX - rect.left - cx, dy = e.clientY - rect.top - cy
+      if (Math.hypot(dx, dy) > radius) return
+      e.preventDefault()
+      setView(v => zoomAt(v, e.deltaY < 0 ? 1.1 : 1 / 1.1, half + dx / scale, half + dy / scale))
+    }
+    svg.addEventListener('wheel', wheel, { passive: false })
+    return () => svg.removeEventListener('wheel', wheel)
+  }, [radius, cx, cy, scale])
 
-  const onNodeDown = (e: React.PointerEvent, id: number) => {
+  function start(e: React.PointerEvent<SVGElement>, nodeId: number | null) {
+    if (e.button !== 0 || gesture.current) return
     e.stopPropagation()
-    ;(e.currentTarget as Element).setPointerCapture(e.pointerId)
-    dragRef.current = { kind: 'node', id, moved: false }
+    svgRef.current?.setPointerCapture(e.pointerId)
+    gesture.current = { nodeId, pointerId: e.pointerId, x: e.clientX, y: e.clientY, view, moved: false }
   }
-
-  const onBgDown = (e: React.PointerEvent) => {
-    dragRef.current = { kind: 'pan', sx: e.clientX, sy: e.clientY, tx: view.tx, ty: view.ty }
-  }
-
-  const onMove = (e: React.PointerEvent) => {
-    const d = dragRef.current
-    if (!d) return
-    if (d.kind === 'node') {
-      d.moved = true
-      const p = toWorld(e.clientX, e.clientY)
-      drag(d.id, p.x, p.y)
+  function move(e: React.PointerEvent<SVGSVGElement>) {
+    const d = gesture.current
+    if (!d || d.pointerId !== e.pointerId) return
+    const dx = e.clientX - d.x, dy = e.clientY - d.y
+    if (!d.moved && Math.hypot(dx, dy) < 4) return
+    d.moved = true
+    setEdgeHint('')
+    if (d.nodeId !== null) {
+      const rect = e.currentTarget.getBoundingClientRect()
+      const x = half + (e.clientX - rect.left - cx) / scale
+      const y = half + (e.clientY - rect.top - cy) / scale
+      drag(d.nodeId, (x - view.tx) / view.k, (y - view.ty) / view.k)
     } else {
-      setView((v) => ({ ...v, tx: d.tx + e.clientX - d.sx, ty: d.ty + e.clientY - d.sy }))
+      setView({ ...d.view, tx: d.view.tx + dx / scale, ty: d.view.ty + dy / scale })
     }
   }
-
-  const onUp = () => {
-    const d = dragRef.current
-    if (d?.kind === 'node') {
-      release(d.id)
-      if (!d.moved) onSelect(d.id)
-    } else if (d?.kind === 'pan' && Math.abs(d.tx - view.tx) + Math.abs(d.ty - view.ty) < 3) {
-      onSelect(null)
-    }
-    dragRef.current = null
+  function end(e: React.PointerEvent<SVGSVGElement>, cancelled = false) {
+    const d = gesture.current
+    if (!d || d.pointerId !== e.pointerId) return
+    gesture.current = null
+    if (d.nodeId !== null) release(d.nodeId)
+    if (!d.moved && !cancelled) onSelect(d.nodeId)
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
   }
-
-  const onWheel = (e: React.WheelEvent) => {
-    const rect = ref.current?.getBoundingClientRect()
-    if (!rect) return
-    const mx = e.clientX - rect.left
-    const my = e.clientY - rect.top
-    setView((v) => {
-      const k = clamp(v.k * (e.deltaY < 0 ? 1.1 : 0.9), K_MIN, K_MAX)
-      const r = k / v.k
-      return { k, tx: mx - (mx - v.tx) * r, ty: my - (my - v.ty) * r }
-    })
-  }
-
-  const zoomBy = (f: number) => setView((v) => ({ ...v, k: clamp(v.k * f, K_MIN, K_MAX) }))
-  const reset = () => {
-    setView({ k: 1, tx: 0, ty: 0 })
-    wake(0.8)
-  }
-  const touching = (e: { source: number; target: number }) => focusId !== null && (e.source === focusId || e.target === focusId)
 
   return (
-    <div ref={ref} className="relative h-full w-full overflow-hidden rounded-xl">
-      {w > 0 && h > 0 && (
-        <svg width={w} height={h} className="absolute inset-0 touch-none select-none" onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp} onWheel={onWheel}>
-          <defs>
-            <filter id="gGlow" x="-100%" y="-100%" width="300%" height="300%">
-              <feGaussianBlur stdDeviation="7" />
-            </filter>
-          </defs>
-          <rect width={w} height={h} fill="transparent" onPointerDown={onBgDown} className="cursor-grab" />
-          <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
-            {graph.edges.map((e) => {
-              const a = pos.get(e.source)
-              const b = pos.get(e.target)
-              if (!a || !b) return null
-              const hot = touching(e)
-              const color = EDGE_COLOR[e.kind]
-              const mx = (a.x + b.x) / 2
-              const my = (a.y + b.y) / 2
-              return (
-                <g key={`${e.source}-${e.target}`} pointerEvents="none">
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 5 : 3} strokeOpacity={hot ? 0.28 : 0.1} filter="url(#gGlow)" />
-                  <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={color} strokeWidth={hot ? 1.8 : 1.1} strokeOpacity={hot ? 0.95 : 0.4} strokeDasharray={e.kind === 'causal' ? '6 5' : undefined} className={e.kind === 'causal' ? 'flow-dash' : ''} />
-                  {hot && (
-                    <g transform={`translate(${mx} ${my})`}>
-                      <rect x={-e.label.length * 3.7 - 8} y="-10" width={e.label.length * 7.4 + 16} height="20" rx="10" fill="#0D1322" fillOpacity="0.92" stroke={color} strokeOpacity="0.7" />
-                      <text textAnchor="middle" y="4" fontSize="10.5" fill={color}>{e.label}</text>
-                    </g>
-                  )}
-                </g>
-              )
-            })}
-            {nodes.map((n, i) => {
-              const ev = byId.get(n.id)
-              if (!ev) return null
-              const strength = ev.memory_strength
-              const color = ev.is_starred ? C.violet : APP_COLOR[n.app]
-              const r = 8 + strength * 17
-              const active = n.id === selectedId
-              const dim = focusId !== null && n.id !== focusId && !graph.edges.some((e) => touching(e) && (e.source === n.id || e.target === n.id))
-              return (
-                <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ opacity: dim ? 0.38 : 1, transition: 'opacity .25s' }} className="cursor-pointer" onPointerDown={(e) => onNodeDown(e, n.id)} onMouseEnter={() => setHoverId(n.id)} onMouseLeave={() => setHoverId(null)}>
-                  <circle r={r + 12} fill={color} opacity={0.12 + strength * 0.4} filter="url(#gGlow)">
-                    <animate attributeName="r" values={`${r + 9};${r + 15};${r + 9}`} dur={`${3 + (i % 4) * 0.55}s`} repeatCount="indefinite" />
-                    <animate attributeName="opacity" values={`${0.1 + strength * 0.3};${0.18 + strength * 0.5};${0.1 + strength * 0.3}`} dur={`${3 + (i % 4) * 0.55}s`} repeatCount="indefinite" />
-                  </circle>
-                  {active && <circle r={r + 6} fill="none" stroke={color} strokeWidth="1.6" strokeDasharray="4 4" className="flow-dash" />}
-                  <circle r={r} fill={color} fillOpacity={0.18 + strength * 0.62} stroke={color} strokeWidth={ev.is_starred ? 2.6 : 1.6} strokeOpacity={0.45 + strength * 0.55} />
-                  <text textAnchor="middle" y="3.5" fontSize="10" fontWeight="700" fill="#F8FAFC" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
-                    {n.id}
-                  </text>
-                  <text textAnchor="middle" y={r + 15} fontSize="10.5" fill="#CBD5E1" fillOpacity={0.55 + strength * 0.45} pointerEvents="none">
-                    {n.label}
-                  </text>
-                  <text textAnchor="middle" y={r + 27} fontSize="9" fill="#64748B" pointerEvents="none" className="font-mono">
-                    {ev.time.slice(0, 5)}
-                  </text>
-                  {ev.is_starred && (
-                    <text textAnchor="middle" y={-r - 6} fontSize="11" pointerEvents="none">⭐</text>
-                  )}
-                </g>
-              )
-            })}
-          </g>
-        </svg>
-      )}
-
-      <div className="pointer-events-none absolute left-4 top-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-        {(Object.entries(APP_COLOR) as Array<[string, string]>).map(([app, c]) => (
-          <span key={app} className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-            <i className="h-2 w-2 rounded-full" style={{ background: c, boxShadow: `0 0 6px ${c}` }} />
-            {app}
-          </span>
-        ))}
-        <span className="flex items-center gap-1.5 text-[10.5px] text-slate-400">
-          <i className="h-2 w-2 rounded-full" style={{ background: C.violet, boxShadow: `0 0 6px ${C.violet}` }} />
-          星标巩固
-        </span>
-      </div>
-      <div className="pointer-events-none absolute right-4 top-3 text-right text-[10.5px] leading-relaxed text-slate-500">
-        <div><i className="mr-1.5 inline-block w-4 border-t border-cyanx align-middle" />共享关键词</div>
-        <div><i className="mr-1.5 inline-block w-4 border-t border-dashed border-rose-400 align-middle" />因果排查链</div>
-      </div>
-      <div className="absolute right-4 top-16 flex flex-col gap-1.5">
-        {[['＋', () => zoomBy(1.2), '放大'], ['－', () => zoomBy(1 / 1.2), '缩小'], ['⟲', reset, '复位']].map(([t, fn, tip]) => (
-          <button key={String(tip)} title={String(tip)} onClick={fn as () => void} className="glass flex h-7 w-7 items-center justify-center rounded-lg text-[13px] text-slate-300 hover:border-cyanx/50 hover:text-cyanx">
-            {String(t)}
-          </button>
-        ))}
-      </div>
-      {!selected && (
-        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 text-[11px] text-slate-500">
-          拖动节点 · 滚轮缩放 · 点击节点查看记忆卡 · 节点大小与亮度 = 记忆强度
+    <div className="cc-sky-panel">
+      <header className="cc-sky-header">
+        <div><h2>情景联想星图</h2><p>{nodes.length} 个记忆星点 · {graph.edges.length} 条关联</p></div>
+        <div className="cc-sky-controls" role="group" aria-label="星图视角">
+          <button type="button" title="缩小" aria-label="缩小" disabled={view.k <= .5} onClick={() => setView(v => zoomAt(v, 1 / 1.2, half, half))}><Minus size={14} /></button>
+          <button type="button" title="复位" aria-label="复位" onClick={() => { setView(INITIAL); setEdgeHint(''); wake(.35) }}><RotateCcw size={13} /></button>
+          <button type="button" title="放大" aria-label="放大" disabled={view.k >= 2.6} onClick={() => setView(v => zoomAt(v, 1.2, half, half))}><Plus size={14} /></button>
         </div>
+      </header>
+      <div ref={ref} className="cc-sky-viewport">
+        <svg ref={svgRef} width="100%" height="100%" aria-label="圆形情景星图，选择记忆星点查看切片" onPointerMove={move}
+          onPointerUp={end} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}>
+          <defs>
+            <clipPath id={uid + '-disc'}><circle cx={cx} cy={cy} r={radius} /></clipPath>
+            <pattern id={uid + '-field'} patternUnits="userSpaceOnUse" width={CHART_SIZE} height={CHART_SIZE}>
+              {sky && <image href={sky} width={CHART_SIZE} height={CHART_SIZE} />}
+            </pattern>
+            <radialGradient id={uid + '-light'}>
+              <stop stopColor="#fff6ce" stopOpacity=".99" /><stop offset=".15" stopColor="#ffdf98" stopOpacity=".8" />
+              <stop offset=".42" stopColor="#f8cc76" stopOpacity=".24" /><stop offset="1" stopColor="#f1c062" stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <g clipPath={`url(#${uid}-disc)`} onPointerDown={e => start(e, null)}>
+            <circle cx={cx} cy={cy} r={radius} fill="#0b121f" />
+            <g transform={`translate(${cx-radius} ${cy-radius}) scale(${scale})`}>
+              <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
+                <rect x={(-view.tx)/view.k} y={(-view.ty)/view.k} width={CHART_SIZE/view.k} height={CHART_SIZE/view.k}
+                  fill={`url(#${uid}-field)`} pointerEvents="none" />
+              </g>
+            </g>
+            <g stroke="#ddd3ad" strokeOpacity=".23" strokeWidth=".7" pointerEvents="none">
+              <path d={`M${cx-radius},${cy}h${2*radius}M${cx},${cy-radius}v${2*radius}`} />
+              <circle cx={cx} cy={cy} r={radius*.67} fill="none" strokeOpacity=".12" strokeDasharray="1 6" />
+            </g>
+            <g transform={`translate(${cx-radius} ${cy-radius}) scale(${scale})`}>
+              <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
+                {graph.edges.map(edge => {
+                  const a = positions.get(edge.source), b = positions.get(edge.target)
+                  if (!a || !b || !byId.has(a.id) || !byId.has(b.id)) return null
+                  const hot = edge.source === focusId || edge.target === focusId
+                  const shared = edge.kind === 'keyword'
+                  return (
+                    <g key={`${a.id}-${b.id}-${edge.kind}`}>
+                      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={shared ? '#c1b5f3' : '#f5d999'}
+                        strokeOpacity={hot ? 1 : focusId !== undefined ? .20 : shared ? .56 : .8}
+                        strokeWidth={hot ? 1.65 : .95} strokeDasharray={shared ? '3 4' : undefined} vectorEffect="non-scaling-stroke" />
+                      <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth="8"
+                        onPointerEnter={() => setEdgeHint(edge.label)} onPointerLeave={() => setEdgeHint('')} />
+                    </g>
+                  )
+                })}
+                {nodes.map(n => {
+                  const ev = byId.get(n.id)
+                  if (!ev) return null
+                  const strong = clamp(ev.memory_strength, 0, 1)
+                  const hot = n.id === focusId
+                  const showLabel = hot || n.id === selectedId || ev.is_starred || (w > 520 && ev.salience_score >= .85)
+                  const core = 1.9 + strong * 2.4
+                  const color = ev.is_starred ? '#dbb8ff' : '#fff0ba'
+                  const left = n.x > half * 1.47
+                  return (
+                    <g key={n.id} transform={`translate(${n.x} ${n.y})`} className="cc-memory-star" tabIndex={0} role="button"
+                      aria-label={`${ev.time}，${n.label}，${ev.app}`} aria-pressed={n.id === selectedId}
+                      opacity={focusId === undefined || hot || neighbors.has(n.id) ? 1 : .48}
+                      onPointerDown={e => start(e, n.id)} onPointerEnter={() => setHoverId(n.id)} onPointerLeave={() => setHoverId(null)}
+                      onFocus={() => setHoverId(n.id)} onBlur={() => setHoverId(null)}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(n.id) } }}>
+                      <circle r={Math.max(14, 12 / (scale * view.k))} fill="transparent" />
+                      <g pointerEvents="none">
+                        <circle className="cc-stellar-halo" r={core * 4.2} fill={`url(#${uid}-light)`} style={{ animationDelay: `${-(n.id % 11) * .47}s` }} />
+                        <path d={`M0 ${-core*2.1} Q0 0 ${core*2.1} 0 Q0 0 0 ${core*2.1} Q0 0 ${-core*2.1} 0 Q0 0 0 ${-core*2.1}Z`}
+                          fill={color} opacity=".85" />
+                        <circle r={core*.67} fill={color} />
+                        {(hot || n.id === selectedId || ev.is_starred) && <circle r={core+5} fill="none" stroke={color} strokeOpacity=".8" strokeWidth=".9" />}
+                        {showLabel && <text x={left ? -12 : 12} y="-9" textAnchor={left ? 'end' : 'start'} className="cc-sky-label"
+                          fontSize={clamp(10.5/scale, 9, 19)}>{n.label}</text>}
+                      </g>
+                    </g>
+                  )
+                })}
+              </g>
+            </g>
+            {Array.from({ length: 96 }, (_, i) => (
+              <line key={i} x1={cx} x2={cx} y1={cy-radius+1} y2={cy-radius+(i % 8 === 0 ? 7 : 2.7)}
+                transform={`rotate(${i*3.75} ${cx} ${cy})`} stroke="#c6bea7" strokeOpacity={i % 8 === 0 ? .66 : .32} strokeWidth=".8" pointerEvents="none" />
+            ))}
+          </g>
+          <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#b5ad91" strokeOpacity=".56" strokeWidth=".8" pointerEvents="none" />
+        </svg>
+        {edgeHint && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
+      </div>
+      {selected ? <GraphCard event={selected} onJump={onJump} onClose={() => onSelect(null)} /> : (
+        <footer className="cc-sky-footer">
+          <div className="cc-sky-key"><span><i />因果与时序</span><span><i />共享关键词</span></div>
+          <span>点击星点回看记忆</span>
+        </footer>
       )}
-      {selected && <GraphCard event={selected} onJump={onJump} onClose={() => onSelect(null)} />}
     </div>
   )
 }

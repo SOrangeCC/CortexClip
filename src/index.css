@@ -152,6 +152,45 @@ input[type='range'] {
 .cc-forget > div:last-child { margin-top: 3px }
 .cc-forget > div:nth-child(2) { margin-top: 4px }
 .cc-timeline-head p { color: #98a5b6 }
+.cc-sky-panel {
+  height: 100%; min-height: 0; display: flex; flex-direction: column;
+  overflow: hidden; border-radius: inherit;
+  background: radial-gradient(ellipse at 58% 60%, #141e2c 0%, #0c121c 48%, #090e16 79%);
+}
+.cc-sky-header, .cc-sky-footer { display: flex; align-items: center; justify-content: space-between; flex: none; gap: 10px }
+.cc-sky-header { padding: 15px 18px 5px }
+.cc-sky-header h2 { font-size: 18px; font-weight: 600; color: #f2f1ec }
+.cc-sky-header p, .cc-sky-footer { font-size: 11px; color: #9da8b8 }
+.cc-sky-header p { margin-top: 2px }
+.cc-sky-controls { display: flex; gap: 3px; padding: 3px; border: 1px solid #b9c0cd30; border-radius: 9px; background: #141b27 }
+.cc-sky-controls button { display: grid; place-items: center; width: 30px; height: 26px; border-radius: 5px; color: #d1c9bd }
+.cc-sky-controls button:hover { background: #c7ac7920; color: #ffe4aa }
+.cc-sky-controls button:disabled { opacity: .35 }
+.cc-sky-viewport { position: relative; min-height: 0; flex: 1 }
+.cc-sky-viewport > svg { display: block; user-select: none; touch-action: pan-y }
+.cc-sky-viewport svg g[clip-path] { cursor: grab; touch-action: none }
+.cc-sky-viewport svg g[clip-path]:active { cursor: grabbing }
+.cc-memory-star { cursor: pointer; outline: none; transition: opacity .22s }
+.cc-stellar-halo { animation: cc-starlight 4.7s ease-in-out infinite }
+@keyframes cc-starlight { 0%, 100% { opacity: .63 } 50% { opacity: .98 } }
+.cc-sky-label { fill: #f3ead5; stroke: #0d1320; stroke-width: 3; paint-order: stroke fill; stroke-linejoin: round }
+.cc-sky-footer { padding: 8px 18px 13px }
+.cc-sky-key, .cc-sky-key span { display: flex; align-items: center; gap: 7px }
+.cc-sky-key { gap: 15px }
+.cc-sky-key i { width: 18px; border-top: 1px solid #edd191 }
+.cc-sky-key span:nth-child(2) i { border-top: 1px dashed #c1b5f3 }
+.cc-edge-hint { position: absolute; pointer-events: none; bottom: 6px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: #0b101cf0; border: 1px solid #c8b48255; border-radius: 6px; color: #f1e0b6; padding: 4px 9px; font-size: 11px }
+.cc-sky-card { flex: none; margin: 6px 12px 12px; max-height: 44%; overflow: auto }
+@media (max-width: 620px) {
+  .cc-sky-header { padding: 10px 12px 3px }
+  .cc-sky-footer { padding: 7px 10px 9px; gap: 4px; font-size: 10px }
+  .cc-sky-key { gap: 8px }
+  .cc-sky-card { margin: 4px 6px 6px; padding: 8px; gap: 6px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-stellar-halo { animation: none }
+  .cc-memory-star { transition: none }
+}
 .cc-wave-label { fill: #a5b2ca; font-size: 10px }
 .cc-wave-tick { font: 10px "Cascadia Mono", Consolas, monospace }
 .cc-wave-event { cursor: pointer; outline: none }

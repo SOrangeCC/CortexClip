@@ -11,30 +11,39 @@ export interface SimNode extends GraphNode {
 
 const ITER_COOLDOWN = 0.992
 const MIN_ALPHA = 0.02
+export const CHART_SIZE = 640
+const CENTER = CHART_SIZE / 2
+const NODE_LIMIT = CENTER * .83
+
+function keepInside(n: SimNode) {
+  const dx = n.x - CENTER, dy = n.y - CENTER
+  const distance = Math.hypot(dx, dy)
+  if (distance <= NODE_LIMIT) return
+  n.x = CENTER + dx / distance * NODE_LIMIT
+  n.y = CENTER + dy / distance * NODE_LIMIT
+  n.vx = 0
+  n.vy = 0
+}
 
 // 轻量力导向布局：节点互斥 + 边弹簧 + 向中心的弱引力。拖拽时固定节点并唤醒仿真
-export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[], width: number, height: number) {
+export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[]) {
   const simRef = useRef<SimNode[]>([])
   const alphaRef = useRef(1)
   const [, bump] = useState(0)
 
   useEffect(() => {
-    if (!width || !height) return
     const prev = new Map(simRef.current.map((n) => [n.id, n]))
-    const cx = width / 2
-    const cy = height / 2
     simRef.current = nodes.map((n, i) => {
       const old = prev.get(n.id)
       if (old) return { ...old, ...n }
-      const ang = (i / Math.max(1, nodes.length)) * Math.PI * 2
-      const r = Math.min(width, height) * 0.3
-      return { ...n, x: cx + Math.cos(ang) * r, y: cy + Math.sin(ang) * r * 0.8, vx: 0, vy: 0, fixed: false }
+      const ang = i * Math.PI * (3 - Math.sqrt(5)) - 1.1
+      const r = NODE_LIMIT * Math.sqrt((i + .5) / nodes.length)
+      return { ...n, x: CENTER + Math.cos(ang) * r, y: CENTER + Math.sin(ang) * r, vx: 0, vy: 0, fixed: false }
     })
     alphaRef.current = 1
-  }, [nodes, width, height])
+  }, [nodes])
 
   useEffect(() => {
-    if (width === 0 || height === 0) return
     let raf = 0
     const step = () => {
       const list = simRef.current
@@ -72,13 +81,14 @@ export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[], width: nu
           b.vy -= (dy / d) * f
         })
         list.forEach((n) => {
-          n.vx += (width / 2 - n.x) * 0.0016 * alpha
-          n.vy += (height / 2 - n.y) * 0.0022 * alpha
+          n.vx += (CENTER - n.x) * 0.0016 * alpha
+          n.vy += (CENTER - n.y) * 0.0016 * alpha
           if (!n.fixed) {
             n.vx *= 0.82
             n.vy *= 0.82
-            n.x = Math.min(width - 30, Math.max(30, n.x + n.vx))
-            n.y = Math.min(height - 30, Math.max(30, n.y + n.vy))
+            n.x += n.vx
+            n.y += n.vy
+            keepInside(n)
           }
         })
         alphaRef.current = alpha * ITER_COOLDOWN
@@ -88,7 +98,7 @@ export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[], width: nu
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [edges, width, height])
+  }, [edges])
 
   const wake = useCallback((a = 0.5) => {
     alphaRef.current = Math.max(alphaRef.current, a)
@@ -103,6 +113,7 @@ export function useForceLayout(nodes: GraphNode[], edges: GraphEdge[], width: nu
       n.vx = 0
       n.vy = 0
       n.fixed = true
+      keepInside(n)
       wake(0.35)
     },
     [wake],
