@@ -13,7 +13,7 @@ interface Props {
 export function GraphCard({ event, onJump, onClose }: Props) {
   const color = event.is_starred ? C.violet : APP_COLOR[event.app]
   return (
-    <div className="glass-strong animate-fadeUp absolute inset-x-4 bottom-4 z-20 flex items-stretch gap-4 rounded-[20px] p-4">
+    <div className="cc-sky-card glass-strong animate-fadeUp z-20 flex items-stretch gap-4 rounded-[20px] p-4">
       <span className="w-[3px] shrink-0 rounded-full" style={{ background: color }} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-[11.5px]">
@@ -33,10 +33,10 @@ export function GraphCard({ event, onJump, onClose }: Props) {
         </div>
       </div>
       <div className="flex shrink-0 flex-col items-end justify-between">
-        <button onClick={onClose} aria-label="关闭记忆卡" className="flex h-6 w-6 items-center justify-center rounded-full bg-fill text-label2 transition-colors hover:bg-fillstrong hover:text-label">
+        <button type="button" onClick={onClose} aria-label="关闭记忆卡" className="flex h-6 w-6 items-center justify-center rounded-full bg-fill text-label2 transition-colors hover:bg-fillstrong hover:text-label">
           <X size={14} />
         </button>
-        <button onClick={() => onJump(event.event_id)} className="btn btn-primary">
+        <button type="button" onClick={() => onJump(event.event_id)} className="btn btn-primary">
           跳转到时间轴
           <ArrowRight size={13} strokeWidth={1.8} />
         </button>

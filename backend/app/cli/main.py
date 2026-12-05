@@ -1,8 +1,7 @@
 """``cortex-clip`` command line interface.
 
-Every subcommand is offline and file-based: it reads a session's artifacts under
-``<root>/processed/<session_id>/`` and writes its output back there (or to an
-explicit ``--out``).  The CLI never imports Qt and never opens a window.
+The CLI reads and writes local session artifacts. Configured inference backends
+may use an HTTP endpoint. The CLI never imports Qt or opens a window.
 
 Exit codes: ``0`` success, ``2`` a prerequisite is missing, ``3`` a stage failed,
 ``4`` a requested hardware backend (CUDA, a local VLM endpoint) is unavailable.
@@ -131,6 +130,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="JPEG quality for keyframes (default: 85)")
     p.add_argument("--no-screen", action="store_true", help="record audio only")
     p.add_argument("--no-audio", action="store_true", help="record screen only")
+    p.add_argument("--exclude-process", action="append", default=[],
+                   help="skip a foreground executable name, ignoring case (repeatable)")
+    p.add_argument("--exclude-window-title", action="append", default=[],
+                   help="skip a literal substring of a foreground title (repeatable)")
     p.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable")
 
     p = sub.add_parser("asr-session", help="transcribe captured audio into memory.db")
@@ -176,6 +179,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("status", help="print the last pipeline run")
     p.add_argument("--session-id", required=True)
 
+    p = sub.add_parser("doctor", help="check local capture, inference and Live API prerequisites")
+    p.add_argument("--probe", action="store_true",
+                   help="test screen/audio in memory and check configured loopback model lists")
+    p.add_argument("--monitor", type=int, default=1,
+                   help="monitor to test with --probe (0 is all displays, 1 the primary)")
+
     return parser
 
 
@@ -199,6 +208,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "asr-session": _asr_session,
         "index-session": _index_session,
         "status": _status,
+        "doctor": _doctor,
     }
     try:
         return handlers[args.command](args)
@@ -413,6 +423,16 @@ def _status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _doctor(args: argparse.Namespace) -> int:
+    from ..diagnostics import diagnose
+
+    if args.monitor < 0:
+        raise ValueError("--monitor must be a nonnegative integer")
+    report = diagnose(probe=args.probe, monitor=args.monitor)
+    _print(report)
+    return EXIT_PREREQUISITE if report["status"] == "unavailable" else EXIT_OK
+
+
 def _capture(args: argparse.Namespace) -> int:
     summary = run_capture(
         Path(args.root),
@@ -425,6 +445,8 @@ def _capture(args: argparse.Namespace) -> int:
         monitor=args.monitor,
         jpeg_quality=args.quality,
         ffmpeg=args.ffmpeg,
+        exclude_processes=args.exclude_process,
+        exclude_window_titles=args.exclude_window_title,
     )
     _print(summary.to_dict())
     return EXIT_OK
