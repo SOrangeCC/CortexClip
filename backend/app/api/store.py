@@ -176,6 +176,18 @@ class SessionReader:
         return dict(event_id=event_id, is_starred=starred,
                     memory_strength=1.0 if starred else 0.35 + 0.6 * salience)
 
+    def latest_event_id(self) -> int:
+        with self.lock:
+            row = self.db.execute("""
+                SELECT event_id FROM timeline_events
+                WHERE is_duplicate = 0 AND frame_path <> ''
+                ORDER BY timestamp_ms DESC, event_id DESC
+                LIMIT 1
+            """).fetchone()
+            if row is None:
+                raise KeyError("latest")
+            return int(row[0])
+
 
 class Sessions:
     def __init__(self, root: Path):

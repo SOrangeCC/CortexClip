@@ -165,3 +165,19 @@ export interface ToastMsg {
   tone: ToastTone
   text: string
 }
+
+export type HardwareMode = 'REC' | 'DEJA_VU' | 'PRIVACY' | 'SLEEP'
+
+export interface HardwareStatus {
+  m: HardwareMode
+  s: number
+  n: number
+  sim: number
+  msg: string
+  p: number
+  decay_step: number
+}
+
+export interface HardwareDecayResult {
+  decay_step: number
+}

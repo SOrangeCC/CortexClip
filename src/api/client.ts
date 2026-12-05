@@ -5,6 +5,8 @@ import type {
   DeleteRecentResult,
   ExportStatus,
   GraphData,
+  HardwareDecayResult,
+  HardwareStatus,
   MemoryEvent,
   ProactiveHint,
   RecallResult,
@@ -142,4 +144,9 @@ export const api = {
     sessionHttp<DeleteRecentResult>(sessionId, '/recent?minutes=5', { method: 'DELETE' }),
   startExport: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export'),
   exportStatus: (sessionId: string) => sessionHttp<ExportStatus>(sessionId, '/export/status'),
+  hardwareStatus: (sessionId?: string) =>
+    http<HardwareStatus>(
+      sessionId ? '/api/hardware/status?session_id=' + encodeURIComponent(sessionId) : '/api/hardware/status',
+    ),
+  hardwareDecay: (delta: 1 | -1) => http<HardwareDecayResult>('/api/hardware/decay', post({ delta })),
 }

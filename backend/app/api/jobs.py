@@ -9,7 +9,7 @@ from ..asr.capture_asr import run_asr_for_capture
 from ..asr.capture_backends import create_capture_asr_backend
 from ..capture.runner import run_capture
 from ..vlm.indexer import index_session
-from ..vlm.local_vlm import ENDPOINT_ENV_VARS, VLMUnavailable, create_vlm_backend
+from ..vlm.local_vlm import API_KEY_ENV_VAR, ENDPOINT_ENV_VARS, VLMUnavailable, create_vlm_backend
 from .memory_pack import export_memory_pack, pack_path
 from .store import SessionReader
 
@@ -98,7 +98,11 @@ class Jobs:
         else:
             warnings.append("ASR not configured. Set CORTEX_ASR_MODEL or CORTEX_ASR_BACKEND.")
         vlm_name = os.environ.get("CORTEX_VLM_BACKEND")
-        vlm_configured = vlm_name or any(os.environ.get(key) for key in ENDPOINT_ENV_VARS)
+        vlm_configured = bool(
+            vlm_name
+            or any(os.environ.get(key) for key in ENDPOINT_ENV_VARS)
+            or (os.environ.get(API_KEY_ENV_VAR) or "").strip()
+        )
         try:
             backend = create_vlm_backend(backend=vlm_name, mock=not vlm_configured)
             indexed = index_session(self.root, session_id, backend)

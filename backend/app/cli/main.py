@@ -175,6 +175,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="speech window before a keyframe (default: 5000 ms)")
     p.add_argument("--asr-lookahead-ms", type=int, default=5000,
                    help="speech window after a keyframe (default: 5000 ms)")
+    p.add_argument("--max-workers", type=int, default=None,
+                   help="maximum concurrent VLM inference workers")
 
     p = sub.add_parser("status", help="print the last pipeline run")
     p.add_argument("--session-id", required=True)
@@ -396,6 +398,7 @@ def _index_session(args: argparse.Namespace) -> int:
         limit=args.limit,
         asr_lookback_ms=args.asr_lookback_ms,
         asr_lookahead_ms=args.asr_lookahead_ms,
+        max_workers=args.max_workers,
     )
     _print(result.to_dict())
     return EXIT_OK if result.ok else EXIT_FAILED

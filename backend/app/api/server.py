@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from threading import RLock
 from typing import Annotated
 from urllib.parse import quote, urlsplit
 
@@ -20,12 +22,23 @@ from . import search
 from .jobs import Jobs
 from .memory_pack import pack_path
 from .privacy import delete_recent
-from .schemas import DeleteRecentRequest, RecallRequest, RecordRequest, StarRequest
+from .schemas import DeleteRecentRequest, HardwareDecayRequest, RecallRequest, RecordRequest, StarRequest
 from .store import Sessions, media_file, session_name
 
 ACTIVE_RECORDING = {"recording", "stopping", "indexing"}
 LOCAL_ORIGIN = r"https?://(?:localhost|127\.0\.0\.1)(?::\d+)?"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+DECAY_STEP_MIN = 0
+DECAY_STEP_MAX = 10
+HARDWARE_OVERRIDE_SECONDS = 4.0
+
+
+def _ascii_short(text: str, fallback: str = "CORTEX READY", max_len: int = 20) -> str:
+    filtered = "".join(c for c in text if 0x20 <= ord(c) <= 0x7E)
+    collapsed = " ".join(filtered.split())
+    if not collapsed:
+        return fallback[:max_len]
+    return collapsed[:max_len].rstrip()
 
 
 class _MemoryPackResponse(FileResponse):
@@ -46,6 +59,18 @@ class _MemoryPackResponse(FileResponse):
 def create_app(root: Path | None = None) -> FastAPI:
     sessions = Sessions(root or Path(os.environ.get("CORTEX_ROOT", Path(__file__).resolve().parents[2])))
     jobs = Jobs(sessions.root)
+    hardware_lock = RLock()
+    decay_step: int = 0
+    override_mode: str | None = None
+    override_until: float = 0.0
+    override_msg: str = ""
+
+    def set_hardware_mode(mode: str, msg: str, duration: float = HARDWARE_OVERRIDE_SECONDS) -> None:
+        nonlocal override_mode, override_until, override_msg
+        with hardware_lock:
+            override_mode = mode
+            override_msg = msg
+            override_until = time.monotonic() + duration
 
     @asynccontextmanager
     async def lifespan(app):
@@ -131,10 +156,17 @@ def create_app(root: Path | None = None) -> FastAPI:
         return search.recall(body.query, session(session_id, response).timeline())
 
     @app.post(prefix + "/events/{event_id}/star")
-    def star(session_id: str, event_id: int, body: StarRequest, response: Response):
+    def star(session_id: str, event_id: str, body: StarRequest, response: Response):
         try:
             reader = session(session_id, response, fallback=False, allow_demo_alias=True)
-            return reader.star(event_id, body.starred)
+            if event_id == "latest":
+                target_id = reader.latest_event_id()
+            else:
+                try:
+                    target_id = int(event_id)
+                except ValueError as exc:
+                    raise HTTPException(422, "Invalid event_id") from exc
+            return reader.star(target_id, body.starred)
         except KeyError as exc:
             raise HTTPException(404, "Memory event not found") from exc
 
@@ -151,6 +183,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             stats = result["compression_stats"]
             # The existing localhost frontend shows ratio as a percentage.
             stats["ratio"] = stats["redundancy_percent"]
+        set_hardware_mode("SLEEP", "SLEEP CONSOLIDATE")
         return result
 
     @app.get(prefix + "/proactive-hint")
@@ -258,7 +291,92 @@ def create_app(root: Path | None = None) -> FastAPI:
             except PermissionError as exc:
                 raise HTTPException(503, "A media file is locked. Retry to finish physical deletion.") from exc
             jobs.exports.pop(reader.session_id, None)
+            set_hardware_mode("PRIVACY", "PRIVACY PURGE")
             return result
+
+    @app.get("/api/hardware/status")
+    def hardware_status(session_id: str | None = Query(default=None)):
+        reader = None
+        sanitized_id: str | None = None
+        if session_id is not None:
+            try:
+                sanitized_id = session_name(session_id)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            try:
+                reader = sessions.resolve(sanitized_id, fallback=(sanitized_id == "demo-session-001"))
+            except FileNotFoundError:
+                reader = None
+        else:
+            capture_id = jobs.capture_id
+            if capture_id:
+                try:
+                    reader = sessions.open(capture_id)
+                except FileNotFoundError:
+                    reader = None
+            if reader is None:
+                available = sessions.available()
+                if available:
+                    try:
+                        reader = sessions.open(available[0]["session_id"])
+                    except FileNotFoundError:
+                        reader = None
+
+        events = reader.timeline() if reader is not None else []
+        n = len(events)
+        latest = events[-1] if events else None
+        s = max(0, min(100, round(latest["salience_score"] * 100))) if latest else 0
+        hint_info = (
+            search.hint(events, latest["event_id"])
+            if latest
+            else {"triggered": False, "similarity": 0.0, "related_event_id": None}
+        )
+        sim = max(0, min(100, round(hint_info["similarity"] * 100))) if hint_info["triggered"] else 0
+        active_id = reader.session_id if reader is not None else (sanitized_id or jobs.capture_id)
+        rec_state = jobs.record_status(active_id)["state"] if active_id else "idle"
+
+        with hardware_lock:
+            now = time.monotonic()
+            current_decay = decay_step
+            if override_mode in {"PRIVACY", "SLEEP"} and now < override_until:
+                m = override_mode
+                msg = _ascii_short(override_msg, m)
+                elapsed_ratio = 1.0 - max(0.0, (override_until - now) / HARDWARE_OVERRIDE_SECONDS)
+                p = max(0, min(100, round(elapsed_ratio * 100)))
+            elif hint_info["triggered"]:
+                m = "DEJA_VU"
+                msg = _ascii_short(f"DEJA VU {sim}%", "DEJA VU")
+                p = sim
+            else:
+                m = "REC"
+                if rec_state == "recording":
+                    msg = _ascii_short(f"REC {latest['window_title']}" if latest else "RECORDING LIVE",
+                                       "RECORDING LIVE")
+                elif rec_state == "indexing":
+                    msg = "INDEXING MEMORY"
+                elif latest:
+                    msg = _ascii_short(latest["window_title"] or latest["kind"].upper(),
+                                       f"{latest['kind'].upper()} #{latest['event_id']}")
+                else:
+                    msg = "CORTEX READY"
+                p = max(0, min(100, round(latest["memory_strength"] * 100))) if latest else 0
+
+        return {
+            "m": m,
+            "s": int(s),
+            "n": int(n),
+            "sim": int(sim),
+            "msg": msg,
+            "p": int(p),
+            "decay_step": int(current_decay),
+        }
+
+    @app.post("/api/hardware/decay")
+    def hardware_decay(body: HardwareDecayRequest):
+        nonlocal decay_step
+        with hardware_lock:
+            decay_step = max(DECAY_STEP_MIN, min(DECAY_STEP_MAX, decay_step + body.delta))
+            return {"decay_step": decay_step}
 
     return app
 

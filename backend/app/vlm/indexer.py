@@ -28,7 +28,9 @@ transcript empty and the VLM still describes the frame.
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
+import os
 import re
 import sqlite3
 import time
@@ -53,6 +55,8 @@ TIMELINE_TABLE = "timeline_events"
 #: How far around a keyframe to look for speech, by default.
 DEFAULT_ASR_LOOKBACK_MS = 5_000
 DEFAULT_ASR_LOOKAHEAD_MS = 5_000
+CONCURRENCY_ENV_VAR = "CORTEX_VLM_CONCURRENCY"
+DEFAULT_MAX_WORKERS = 4
 
 _INVALID_SESSION_CHARS = set('\\/:*?"<>|')
 
@@ -529,6 +533,20 @@ def _describe(
     return parse_episodic_summary(result)
 
 
+def _resolve_max_workers(max_workers: Optional[int]) -> int:
+    if max_workers is not None:
+        return max(1, int(max_workers))
+    raw = (os.environ.get(CONCURRENCY_ENV_VAR) or "").strip()
+    if raw:
+        try:
+            parsed = int(raw)
+        except ValueError:
+            return DEFAULT_MAX_WORKERS
+        if parsed >= 1:
+            return parsed
+    return DEFAULT_MAX_WORKERS
+
+
 def index_session(
     root: Path,
     session_id: str,
@@ -539,6 +557,7 @@ def index_session(
     limit: Optional[int] = None,
     asr_lookback_ms: int = DEFAULT_ASR_LOOKBACK_MS,
     asr_lookahead_ms: int = DEFAULT_ASR_LOOKAHEAD_MS,
+    max_workers: Optional[int] = None,
 ) -> IndexResult:
     """Index the pending keyframes of one capture session.
 
@@ -584,8 +603,8 @@ def index_session(
         result.considered = len(keyframes)
         result.skipped = 0 if force else store.count_indexed()
 
-        entries: List[Dict[str, Any]] = []
-        indexed_at_ms = int(round(time.time() * 1000.0))
+        # Phase 1 (Main thread): resolve frames and read aligned ASR from SQLite.
+        work_items: List[Tuple[int, Keyframe, Path, str]] = []
         for event in keyframes:
             frame = resolve_media_path(store.session_dir, event.frame_path)
             if frame is None or not frame.is_file():
@@ -607,29 +626,77 @@ def index_session(
             if asr_text:
                 result.asr_segments_used += 1
 
-            try:
-                summary = _describe(
-                    backend,
-                    frame,
-                    event.window_title,
-                    asr_text,
-                    event.frame_diff_score,
-                )
-            except VLMUnavailable:
-                # The backend itself is down; every later frame would fail the
-                # same way, so let the CLI report the hardware/backend exit code.
-                raise
-            except VLMError as exc:
-                result.failed += 1
-                result.errors.append(f"event {event.event_id}: {exc}")
-                continue
-            except Exception as exc:  # noqa: BLE001 - one bad frame is not fatal
-                result.failed += 1
-                result.errors.append(
-                    f"event {event.event_id}: {exc.__class__.__name__}: {exc}"
-                )
-                continue
+            work_items.append((len(work_items), event, frame, asr_text))
 
+        # Phase 2: execute VLM inference sequentially or in a thread pool.
+        summaries: List[Optional[EpisodicSummary]] = [None] * len(work_items)
+        item_errors: List[Optional[str]] = [None] * len(work_items)
+
+        if work_items:
+            workers = min(_resolve_max_workers(max_workers), len(work_items))
+            if workers <= 1:
+                for idx, event, frame, asr_text in work_items:
+                    try:
+                        summaries[idx] = _describe(
+                            backend,
+                            frame,
+                            event.window_title,
+                            asr_text,
+                            event.frame_diff_score,
+                        )
+                    except VLMUnavailable:
+                        # The backend itself is down; every later frame would fail the
+                        # same way, so let the CLI report the hardware/backend exit code.
+                        raise
+                    except VLMError as exc:
+                        item_errors[idx] = f"event {event.event_id}: {exc}"
+                    except Exception as exc:  # noqa: BLE001 - one bad frame is not fatal
+                        item_errors[idx] = (
+                            f"event {event.event_id}: {exc.__class__.__name__}: {exc}"
+                        )
+            else:
+                executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers)
+                try:
+                    future_to_item = {
+                        executor.submit(
+                            _describe,
+                            backend,
+                            frame,
+                            event.window_title,
+                            asr_text,
+                            event.frame_diff_score,
+                        ): (idx, event)
+                        for idx, event, frame, asr_text in work_items
+                    }
+                    for future in concurrent.futures.as_completed(future_to_item):
+                        idx, event = future_to_item[future]
+                        try:
+                            summaries[idx] = future.result()
+                        except VLMUnavailable:
+                            for pending in future_to_item:
+                                pending.cancel()
+                            raise
+                        except VLMError as exc:
+                            item_errors[idx] = f"event {event.event_id}: {exc}"
+                        except Exception as exc:  # noqa: BLE001 - one bad frame is not fatal
+                            item_errors[idx] = (
+                                f"event {event.event_id}: {exc.__class__.__name__}: {exc}"
+                            )
+                finally:
+                    executor.shutdown(wait=True, cancel_futures=True)
+
+        # Phase 3 (Main thread): assemble rows in original order and commit atomically.
+        entries: List[Dict[str, Any]] = []
+        indexed_at_ms = int(round(time.time() * 1000.0))
+        for idx, event, _frame, asr_text in work_items:
+            error = item_errors[idx]
+            if error is not None:
+                result.failed += 1
+                result.errors.append(error)
+                continue
+            summary = summaries[idx]
+            if summary is None:
+                continue
             entries.append({
                 "event_id": event.event_id,
                 "session_id": session_id,
@@ -700,6 +767,8 @@ __all__ = [
     "ASR_SEGMENTS_TABLE",
     "DEFAULT_ASR_LOOKBACK_MS",
     "DEFAULT_ASR_LOOKAHEAD_MS",
+    "CONCURRENCY_ENV_VAR",
+    "DEFAULT_MAX_WORKERS",
     "Keyframe",
     "IndexResult",
     "EpisodicIndexStore",
