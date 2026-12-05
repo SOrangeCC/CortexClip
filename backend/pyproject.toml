@@ -1,0 +1,75 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cortex-clip"
+description = "CortexClip - a local multimodal episodic memory terminal for Windows 11"
+readme = "README.md"
+# Python 3.14 is the only interpreter this project has been run on.
+requires-python = ">=3.14,<3.15"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+keywords = ["episodic-memory", "video", "review", "transcription", "pyside6", "ffmpeg"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Win32 (MS Windows)",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: Microsoft :: Windows",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Multimedia :: Video",
+]
+# The CLI, storage, review and pipeline core are stdlib-only on purpose;
+# everything else is an extra.
+dependencies = []
+dynamic = ["version"]
+
+[project.optional-dependencies]
+# The desktop shell: python -m app.gui
+gui = [
+  "PySide6>=6.11",
+]
+# Screen capture: mss for the desktop, Pillow for JPEG keyframes and hashing.
+capture = [
+  "mss>=10.1",
+  "Pillow>=11",
+]
+# Speech-to-text for transcripts. Optional: everything else works without it.
+asr = [
+  "numpy>=2.5",
+  "torch>=2.9",
+  "transformers>=5.17",
+]
+# Local multimodal VLM indexing: the OpenAI-compatible and mock backends need
+# only the standard library; these packages enable the direct transformers path.
+vlm = [
+  "torch>=2.9",
+  "transformers>=5.17",
+  "Pillow>=11",
+  "qwen-vl-utils",
+]
+dev = [
+  "pytest>=9.1",
+  # The offline capture tests build frames with Pillow; mss stays mocked.
+  "Pillow>=11",
+]
+
+[project.scripts]
+cortex-clip = "app.cli.main:main"
+
+[tool.setuptools.dynamic]
+# Single source of truth for the version: app/__init__.py.__version__.
+version = { attr = "app.__version__" }
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.i18n" = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"

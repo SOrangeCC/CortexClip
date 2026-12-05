@@ -1,0 +1,67 @@
+# CortexClip -- local state, build output and credentials never enter Git.
+
+# Python bytecode and packaging output
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+wheels/
+*.whl
+
+# Test and tooling caches
+.pytest_cache/
+.pytest_tmp/
+.pytest-tmp/
+.test-tmp/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+.venv-*/
+venv/
+env/
+
+# Local preferences (recent projects, language, FFmpeg paths)
+.cortexclip/
+settings.json
+
+# Credentials in any shape
+.env
+.env.*
+cookies.json
+secrets.json
+*.pem
+*.key
+
+# Local media and derived session artifacts
+/data/
+/recordings/
+/processed/
+# Captured episodic memory: screenshots, audio chunks and the timeline database.
+/sessions/
+/media/
+/clips/
+/audio/
+*.mkv
+*.mp4
+*.wav
+*.srt
+
+# Logs and scratch files
+*.log
+tmp/
+temp/
+.scratch/
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
