@@ -1,0 +1,8 @@
+.cc-star-card-title { display: flex; align-items: center; gap: 9px }
+.cc-star-card-title svg {
+  flex: none; width: 46px; height: 46px;
+  background: radial-gradient(ellipse closest-side, #a698c52a, transparent);
+}
+@media (max-width: 620px) {
+  .cc-star-card-title svg { width: 38px; height: 38px }
+}

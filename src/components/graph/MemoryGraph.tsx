@@ -9,6 +9,8 @@ import { CHART_SIZE, useForceLayout } from './useForceLayout'
 import { skyTexture } from './starfield'
 import { useAtlasFullscreen } from './AtlasFullscreen'
 import { OrbitAtlas } from './OrbitAtlas'
+import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
+import { SolidStar } from './SolidStar'
 
 interface Props {
   events: MemoryEvent[]
@@ -63,6 +65,19 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const radius = Math.max(1, Math.min(w - 18, h - 12) / 2)
   const cx = w / 2, cy = h / 2
   const scale = radius / half
+  const chartScale = scale * view.k
+  const offsetX = cx - radius + view.tx * scale
+  const offsetY = cy - radius + view.ty * scale
+  const labelSize = w < 600 ? 10.5 : 11.5
+  const labels = placeStarLabels(nodes.flatMap(n => {
+    const event = byId.get(n.id)
+    if (!event) return []
+    const priority = n.id === selectedId ? 4 : n.id === hoverId ? 3 : event.is_starred ? 2 :
+      w > 520 && event.salience_score >= .85 ? 1 + event.salience_score : 0
+    return [{ id: n.id, text: n.label, priority, x: offsetX + n.x * chartScale, y: offsetY + n.y * chartScale,
+      radius: Math.max(6, (1.9 + event.memory_strength * 2.4) * chartScale * 2.9) }]
+  }), labelSize, { left: cx-radius, top: cy-radius, right: cx+radius, bottom: cy+radius,
+    disc: { x: cx, y: cy, radius: radius-3 } })
   useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
@@ -166,10 +181,9 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                   if (!ev) return null
                   const strong = clamp(ev.memory_strength, 0, 1)
                   const hot = n.id === focusId
-                  const showLabel = hot || n.id === selectedId || ev.is_starred || (w > 520 && ev.salience_score >= .85)
+                  const label = labels.get(n.id)
                   const core = 1.9 + strong * 2.4
                   const color = ev.is_starred ? '#dbb8ff' : '#fff0ba'
-                  const left = n.x > half * 1.47
                   return (
                     <g key={n.id} transform={`translate(${n.x} ${n.y})`} className="cc-memory-star" tabIndex={0} role="button"
                       aria-label={`${ev.time}，${n.label}，${ev.app}`} aria-pressed={n.id === selectedId}
@@ -180,12 +194,10 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                       <circle r={Math.max(14, 12 / (scale * view.k))} fill="transparent" />
                       <g pointerEvents="none">
                         <circle className="cc-stellar-halo" r={core * 4.2} fill={`url(#${uid}-light)`} style={{ animationDelay: `${-(n.id % 11) * .47}s` }} />
-                        <path d={`M0 ${-core*2.1} Q0 0 ${core*2.1} 0 Q0 0 0 ${core*2.1} Q0 0 ${-core*2.1} 0 Q0 0 0 ${-core*2.1}Z`}
-                          fill={color} opacity=".85" />
-                        <circle r={core*.67} fill={color} />
-                        {(hot || n.id === selectedId || ev.is_starred) && <circle r={core+5} fill="none" stroke={color} strokeOpacity=".8" strokeWidth=".9" />}
-                        {showLabel && <text x={left ? -12 : 12} y="-9" textAnchor={left ? 'end' : 'start'} className="cc-sky-label"
-                          fontSize={clamp(10.5/scale, 9, 19)}>{n.label}</text>}
+                        <SolidStar size={core * 2.9} eventId={n.id} active={hot || n.id === selectedId} starred={ev.is_starred} />
+                        {(hot || n.id === selectedId || ev.is_starred) && <circle r={core*2.9+3} fill="none" stroke={color} strokeOpacity=".7" strokeWidth=".9" />}
+                        {label && <text x={(label.x - offsetX) / chartScale - n.x} y={(label.y - offsetY) / chartScale - n.y}
+                          className="cc-sky-label" fontFamily={STAR_LABEL_FONT} fontSize={labelSize / chartScale}>{n.label}</text>}
                       </g>
                     </g>
                   )

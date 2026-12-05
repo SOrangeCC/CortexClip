@@ -6,6 +6,8 @@ import { useSize } from '../../lib/useSize'
 import { GraphCard } from './GraphCard'
 import { CHART_SIZE, initialChartPosition, type SimNode } from './useForceLayout'
 import { HOME_ORBIT, dragPosition, drawAtlasSky, memoryPosition, projectPoint, rotateOrbit, type Vec3 } from './atlasSpace'
+import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
+import { SolidStar } from './SolidStar'
 
 interface Props {
   graph: GraphData
@@ -62,6 +64,17 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
     node, event: byId.get(node.id)!, point: projectPoint(edits.get(node.id) ?? world, view.orbit, cx, cy, radius, view.zoom),
   })).sort((a, b) => a.point.z - b.point.z)
   const projected = new Map(stars.map(star => [star.node.id, star.point]))
+  const labelSize = w < 600 ? 11 : 12
+  const labels = placeStarLabels(stars.map(({ node, event, point }) => ({
+    ...point, id: node.id, text: node.label, radius: Math.max(9, clamp(point.scale, .64, 1.9) * 15),
+    priority: node.id === selectedId ? 4 : node.id === hoverId ? 3 : event.is_starred ? 2 :
+      event.salience_score >= (w < 600 ? .9 : .78) ? 1 + event.salience_score : 0,
+  })), labelSize, { left: 6, right: w - 6, top: 6, bottom: h - 8 })
+  const links = graph.edges.flatMap(edge => {
+    const a = projected.get(edge.source), b = projected.get(edge.target)
+    if (!a || !b) return []
+    return [{ edge, a, b, hot: focusId === edge.source || focusId === edge.target }]
+  }).sort((a, b) => Number(a.hot) - Number(b.hot) || a.a.z + a.b.z - b.a.z - b.b.z)
   const neighbors = new Set<number>()
   graph.edges.forEach(edge => {
     if (edge.source === focusId) neighbors.add(edge.target)
@@ -191,27 +204,29 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
           {Array.from({ length: 72 }, (_, i) => <line key={i} x1={cx} x2={cx} y1={cy-radius}
             y2={cy-radius+(i%6 === 0 ? 7 : 2.5)} transform={`rotate(${i*5} ${cx} ${cy})`} strokeWidth=".75" opacity={i%6 === 0 ? .49 : .25} />)}
         </g>
-        {graph.edges.map(edge => {
-          const a = projected.get(edge.source), b = projected.get(edge.target)
-          if (!a || !b) return null
+        {links.map(({ edge, a, b, hot }) => {
           const shared = edge.kind === 'keyword'
-          const hot = focusId === edge.source || focusId === edge.target
-          const opacity = hot ? .98 : focusId !== undefined ? .16 : clamp(.67 + (a.z + b.z) * .14, .36, .88)
-          return <g key={`${edge.source}-${edge.target}-${edge.kind}`}>
-            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={shared ? '#c5b5f4' : '#efce8d'} strokeOpacity={opacity}
-              strokeWidth={hot ? 1.65 : 1} strokeDasharray={shared ? '3 5' : undefined} />
+          const color = shared ? '#d3c7ff' : '#f4d396'
+          const key = `${glowId}-link-${edge.source}-${edge.target}-${edge.kind}`
+          const brightness = (z: number) => hot ? 1 : clamp(.65 + z * .38, .25, .94)
+          return <g key={key}>
+            <defs><linearGradient id={key} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y}>
+              <stop stopColor={color} stopOpacity={brightness(a.z)} />
+              <stop offset="1" stopColor={color} stopOpacity={brightness(b.z)} />
+            </linearGradient></defs>
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#080e1b" strokeWidth={hot ? 4.6 : 3.3} strokeOpacity=".72" pointerEvents="none" />
+            <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={`url(#${key})`} strokeOpacity={focusId !== undefined && !hot ? .3 : 1}
+              strokeWidth={hot ? 1.75 : clamp(1.05 + (a.z + b.z) * .12, .75, 1.45)} strokeDasharray={shared ? '3 5' : undefined} />
             <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="transparent" strokeWidth="10"
               onPointerEnter={e => { if (e.pointerType !== 'touch' && !contacts.current.size) setEdgeHint(edge.label) }} onPointerLeave={() => setEdgeHint('')} />
           </g>
         })}
         {stars.map(({ node, point, event }) => {
           const active = node.id === focusId || node.id === selectedId
-          const label = active || event.is_starred || event.salience_score >= (w < 600 ? .9 : .78)
+          const label = labels.get(node.id)
           const core = (2.2 + 2.5 * clamp(event.memory_strength, 0, 1)) * clamp(point.scale, .64, 1.9)
-          const spike = core * 2.4
+          const extent = core * 3.1
           const color = event.is_starred ? '#e4c6ff' : '#fff0c2'
-          const left = point.x > w * .74
-          const textX = (left ? -1 : 1) * (core + 7)
           return <g key={node.id} data-event-id={node.id} className="cc-memory-star" transform={`translate(${point.x} ${point.y})`}
             tabIndex={0} role="button" aria-label={`${event.time}，${node.label}，${event.app}`} aria-pressed={selectedId === node.id}
             opacity={focusId !== undefined && !active && !neighbors.has(node.id) ? .45 : clamp(.91 + point.z * .16, .67, 1)}
@@ -219,13 +234,12 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
             onFocus={() => setHoverId(node.id)} onBlur={() => setHoverId(null)}
             onClick={e => { if (e.detail === 0) onSelect(node.id) }}
             onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(node.id) } }}>
-            <circle r={Math.max(16, core + 7)} fill="transparent" />
+            <circle r={Math.max(16, extent + 3)} fill="transparent" />
             <g pointerEvents="none">
               <circle className="cc-stellar-halo" r={core * 4.7} fill={`url(#${glowId})`} style={{ animationDelay: `${-(node.id % 11)*.47}s` }} />
-              <path d={`M0 ${-spike} Q.8 -1 ${spike} 0 Q1 .8 0 ${spike} Q-.8 1 ${-spike} 0 Q-1 -.8 0 ${-spike}Z`} fill={color} />
-              <circle r={core*.65} fill="#fff9df" />
-              {(active || event.is_starred) && <circle r={core + 6} fill="none" stroke={color} strokeOpacity=".82" strokeWidth="1" />}
-              {label && <text className="cc-sky-label" x={textX} y={-core-4} textAnchor={left ? 'end' : 'start'} fontSize={w < 600 ? 11 : 12}>{node.label}</text>}
+              <SolidStar size={extent} eventId={node.id} orbit={view.orbit} active={active} starred={event.is_starred} />
+              {(active || event.is_starred) && <circle r={extent + 3} fill="none" stroke={color} strokeOpacity=".72" strokeWidth="1" />}
+              {label && <text className="cc-sky-label" x={label.x - point.x} y={label.y - point.y} fontFamily={STAR_LABEL_FONT} fontSize={labelSize}>{node.label}</text>}
             </g>
           </g>
         })}
@@ -240,7 +254,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
         </div>
       </header>
       {edgeHint && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
-      {selected ? <div className="cc-orbit-card"><GraphCard event={selected} onClose={() => onSelect(null)} onJump={onJump} /></div> :
+      {selected ? <div className="cc-orbit-card"><GraphCard event={selected} orbit={view.orbit} onClose={() => onSelect(null)} onJump={onJump} /></div> :
         <footer className="cc-sky-footer cc-orbit-footer">
           <div className="cc-sky-key"><span><i />因果与时序</span><span><i />共享关键词</span></div>
           <span>拖动空白处环视 · <span className="hidden sm:inline">拖动星点调位 · </span>滚轮或双指缩放 · 点选记忆</span>
