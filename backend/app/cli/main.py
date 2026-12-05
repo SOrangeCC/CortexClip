@@ -133,6 +133,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-audio", action="store_true", help="record screen only")
     p.add_argument("--ffmpeg", default="ffmpeg", help="FFmpeg executable")
 
+    p = sub.add_parser("asr-session", help="transcribe captured audio into memory.db")
+    p.add_argument("session_id")
+    p.add_argument("--backend", choices=("fake", "whisper", "openai", "qwen3"), default="fake")
+    p.add_argument("--model", default=None, help="local model path or ASR server model name")
+    p.add_argument("--endpoint", default=None, help="OpenAI-compatible ASR base URL")
+    p.add_argument("--ffmpeg", default="ffmpeg")
+    p.add_argument("--ffprobe", default="ffprobe")
+    p.add_argument("--force", action="store_true", help="refresh existing transcripts")
+
     p = sub.add_parser(
         "index-session",
         help="describe unindexed keyframes and write episodic_index",
@@ -187,6 +196,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "prepare-review": _prepare_review,
         "apply-review": _apply_review,
         "capture": _capture,
+        "asr-session": _asr_session,
         "index-session": _index_session,
         "status": _status,
     }
@@ -338,6 +348,21 @@ def _apply_review(args: argparse.Namespace) -> int:
         "selected": payload.get("summary", {}).get("selected", 0),
     })
     return EXIT_OK
+
+
+def _asr_session(args: argparse.Namespace) -> int:
+    from ..asr.capture_asr import run_asr_for_capture
+    from ..asr.capture_backends import create_capture_asr_backend
+
+    backend = create_capture_asr_backend(
+        args.backend, args.root, args.session_id, model=args.model,
+        endpoint=args.endpoint, ffmpeg=args.ffmpeg,
+    )
+    result = run_asr_for_capture(
+        args.root, args.session_id, backend, force=args.force, ffprobe=args.ffprobe,
+    )
+    _print(result.to_dict())
+    return EXIT_FAILED if result.errors and not (result.processed or result.skipped) else EXIT_OK
 
 
 def _index_session(args: argparse.Namespace) -> int:

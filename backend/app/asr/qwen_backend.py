@@ -240,6 +240,11 @@ class Qwen3ASRBackend(ASRBackend):
         """
         rid = self._resolve_range_id(audio_ref)
         wav_path = self._wav_path(rid)
+        return self.transcribe_wav(wav_path, audio_ref, range_id=rid)
+
+    def transcribe_wav(self, wav_path: Path, audio_ref: AudioRef, *, range_id: str = "") -> dict:
+        """Transcribe an already-prepared 16 kHz PCM WAV, including capture chunks."""
+        rid = range_id or wav_path.stem
         if not wav_path.exists():
             raise FileNotFoundError(f"missing extracted WAV for range {rid}: {wav_path}")
         loaded = wav.load_wav(wav_path)

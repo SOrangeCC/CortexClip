@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator
@@ -49,6 +51,17 @@ READ_WAITS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.3)
 
 #: ``ERROR_ACCESS_DENIED`` (a handle without delete-sharing) and ``ERROR_SHARING_VIOLATION``.
 _TRANSITIVE_WINERRORS = (5, 32)
+
+
+@contextmanager
+def scratch_directory(parent: Path, prefix: str) -> Iterator[Path]:
+    """Create a scratch directory with the workspace's inherited ACL."""
+    directory = parent.resolve() / (prefix + uuid.uuid4().hex)
+    directory.mkdir()
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory)
 
 
 def _is_transient_lock(error: OSError) -> bool:
