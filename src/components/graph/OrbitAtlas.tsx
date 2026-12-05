@@ -3,9 +3,10 @@ import { Minimize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
 import { clamp } from '../../lib/theme'
 import { useSize } from '../../lib/useSize'
-import { GraphCard } from './GraphCard'
+import { AnchoredGraphCard } from './AnchoredGraphCard'
+import { RotationButton, useAtlasMotion, useAtlasTween } from './atlasMotion'
 import { CHART_SIZE, initialChartPosition, type SimNode } from './useForceLayout'
-import { HOME_ORBIT, dragPosition, drawAtlasSky, memoryPosition, projectPoint, rotateOrbit, type Vec3 } from './atlasSpace'
+import { HOME_ORBIT, dragPosition, drawAtlasSky, memoryPosition, projectPoint, rotateOrbit, type Orbit, type Vec3 } from './atlasSpace'
 import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
 import { SolidStar } from './SolidStar'
 
@@ -14,6 +15,8 @@ interface Props {
   layout: SimNode[]
   events: MemoryEvent[]
   selectedId: number | null
+  autoRotate: boolean
+  onToggleRotation: () => void
   onSelect: (id: number | null) => void
   onClose: () => void
   onJump: (id: number) => void
@@ -28,11 +31,31 @@ interface Contact extends Point {
   moved: boolean
 }
 
-const HOME_VIEW = { orbit: HOME_ORBIT, zoom: 1 }
+// The focus pivot lives in world space. Once the camera arrives, orbiting around
+// the selected memory keeps the crystal and its callout together on screen.
+interface View { orbit: Orbit; zoom: number; pivot: Vec3; screen: Point }
+const HOME_VIEW: View = { orbit: HOME_ORBIT, zoom: 1, pivot: { x: 0, y: 0, z: 0 }, screen: { x: .5, y: .5 } }
 const MIN_ZOOM = .55
 const MAX_ZOOM = 2.4
 
-export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClose, onJump }: Props) {
+function relativeTo(point: Vec3, pivot: Vec3): Vec3 {
+  return { x: point.x - pivot.x, y: point.y - pivot.y, z: point.z - pivot.z }
+}
+
+function between(start: View, end: View, t: number): View {
+  const mix = (a: number, b: number) => a + (b - a) * t
+  // The same quaternion and its negation describe the same orientation.
+  // Interpolate on the short arc when returning from a manual orbit.
+  const a = start.orbit, b = end.orbit
+  const sign = a.x*b.x + a.y*b.y + a.z*b.z + a.w*b.w < 0 ? -1 : 1
+  const x = mix(a.x, sign*b.x), y = mix(a.y, sign*b.y), z = mix(a.z, sign*b.z), w = mix(a.w, sign*b.w)
+  const length = Math.hypot(x,y,z,w)
+  return { orbit: { x:x/length, y:y/length, z:z/length, w:w/length }, zoom: mix(start.zoom, end.zoom),
+    pivot: { x: mix(start.pivot.x,end.pivot.x), y: mix(start.pivot.y,end.pivot.y), z: mix(start.pivot.z,end.pivot.z) },
+    screen: { x: mix(start.screen.x,end.screen.x), y: mix(start.screen.y,end.screen.y) } }
+}
+
+export function OrbitAtlas({ graph, layout, events, selectedId, autoRotate, onToggleRotation, onSelect, onClose, onJump }: Props) {
   const [sceneRef, { w, h }] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
@@ -41,10 +64,15 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
   const [hoverId, setHoverId] = useState<number | null>(null)
   const [edgeHint, setEdgeHint] = useState('')
   const contacts = useRef(new Map<number, Contact>())
+  const [interacting, setInteracting] = useState(false)
   const viewRef = useRef(HOME_VIEW)
+  const bookmark = useRef<View | null>(null)
+  const lastFrame = useRef<{ id: number; w: number; h: number } | null>(null)
+  const { run, cancel } = useAtlasTween()
   const redraw = useRef(0)
   const glowId = useId().replace(/:/g, '') + '-orbit-glow'
   const cx = w / 2, cy = h / 2
+  const cameraX = w * view.screen.x, cameraY = h * view.screen.y
   const radius = Math.max(1, Math.min(w * .48, h * .46))
   const byId = useMemo(() => new Map(events.map(event => [event.event_id, event])), [events])
   const selected = selectedId === null ? undefined : byId.get(selectedId)
@@ -61,7 +89,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
     })
   }, [layout, graph.nodes])
   const stars = base.filter(({ node }) => byId.has(node.id)).map(({ node, world }) => ({
-    node, event: byId.get(node.id)!, point: projectPoint(edits.get(node.id) ?? world, view.orbit, cx, cy, radius, view.zoom),
+    node, event: byId.get(node.id)!, point: projectPoint(relativeTo(edits.get(node.id) ?? world, view.pivot), view.orbit, cameraX, cameraY, radius, view.zoom),
   })).sort((a, b) => a.point.z - b.point.z)
   const projected = new Map(stars.map(star => [star.node.id, star.point]))
   const labelSize = w < 600 ? 11 : 12
@@ -88,25 +116,63 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
       setView(viewRef.current)
     })
   }, [])
+  const { interrupt } = useAtlasMotion(autoRotate && !selected && hoverId === null && !interacting, dt => {
+    const current = viewRef.current
+    updateView({ ...current, orbit: rotateOrbit(current.orbit, dt, 0, .065) })
+  })
+  const takeControl = useCallback(() => { interrupt(); cancel() }, [interrupt, cancel])
+
+  useLayoutEffect(() => {
+    const start = viewRef.current
+    if (!selected) {
+      lastFrame.current = null
+      const previous = bookmark.current
+      if (previous) {
+        bookmark.current = null
+        interrupt()
+        run(t => updateView(between(start, previous, t)))
+      }
+      return
+    }
+    const id = selected.event_id
+    if (!w || !h || (lastFrame.current?.id === id && lastFrame.current.w === w && lastFrame.current.h === h)) return
+    const world = edits.get(id) ?? base.find(item => item.node.id === id)?.world
+    if (!world) return
+    lastFrame.current = { id, w, h }
+    const overview = bookmark.current ?? start
+    bookmark.current = overview
+    const scale = projectPoint(relativeTo(world, overview.pivot), overview.orbit, 0, 0, 1, overview.zoom).scale
+    const end: View = { orbit: start.orbit, zoom: clamp(Math.max(1.85, scale * 1.45), MIN_ZOOM, MAX_ZOOM),
+      pivot: world, screen: w < 620 && h > w ? { x: .5, y: .33 } : { x: .38, y: .5 } }
+    run(t => updateView(between(start, end, t)))
+  }, [selected, w, h, edits, base, interrupt, run, updateView])
+
   const zoomBy = useCallback((factor: number) => {
+    takeControl()
     const current = viewRef.current
     updateView({ ...current, zoom: clamp(current.zoom * factor, MIN_ZOOM, MAX_ZOOM) })
-  }, [updateView])
+  }, [takeControl, updateView])
   function rotate(dx: number, dy: number) {
+    takeControl()
     const current = viewRef.current
     updateView({ ...current, orbit: rotateOrbit(current.orbit, dx, dy, Math.PI / Math.max(180, radius * 1.2)) })
   }
   function reset() {
+    takeControl()
+    bookmark.current = null
+    lastFrame.current = null
+    onSelect(null)
     contacts.current.clear()
+    setInteracting(false)
     updateView(HOME_VIEW)
     setEdits(new Map())
     setHoverId(null)
     setEdgeHint('')
   }
-  useEffect(() => () => cancelAnimationFrame(redraw.current), [])
+  useEffect(() => () => { cancelAnimationFrame(redraw.current); redraw.current = 0 }, [])
   useLayoutEffect(() => {
     if (skyRef.current) drawAtlasSky(skyRef.current, view.orbit, view.zoom, w, h, radius)
-  }, [view, w, h, radius])
+  }, [view.orbit, view.zoom, w, h, radius])
   useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
@@ -125,6 +191,8 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
   }
   function start(e: React.PointerEvent<SVGSVGElement>) {
     if (e.button !== 0 || contacts.current.size >= 2) return
+    takeControl()
+    setInteracting(true)
     const p = localPoint(e)
     const hit = (e.target as Element).closest('[data-event-id]')
     const nodeId = hit ? Number(hit.getAttribute('data-event-id')) : null
@@ -153,7 +221,10 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
       const id = contact.nodeId
       const current = viewRef.current
       const pos = dragPosition(p.x + contact.offset.x, p.y + contact.offset.y, contact.depth,
-        current.orbit, cx, cy, radius, current.zoom)
+        current.orbit, w*current.screen.x, h*current.screen.y, radius, current.zoom)
+      pos.x += current.pivot.x
+      pos.y += current.pivot.y
+      pos.z += current.pivot.z
       const length = Math.hypot(pos.x, pos.y, pos.z)
       if (length > 2) { pos.x *= 2 / length; pos.y *= 2 / length; pos.z *= 2 / length }
       setEdits(previous => new Map(previous).set(id, pos))
@@ -167,6 +238,10 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
     const contact = contacts.current.get(e.pointerId)
     if (!contact) return
     contacts.current.delete(e.pointerId)
+    if (!contacts.current.size) {
+      setInteracting(false)
+      interrupt()
+    }
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
     if (!cancelled && !contact.moved) onSelect(contact.nodeId)
     setHoverId(null)
@@ -247,6 +322,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
       <header className="cc-sky-header cc-orbit-header">
         <div><h2>情景联想星图</h2><p>{stars.length} 个记忆星点 · {graph.edges.length} 条关联</p></div>
         <div className="cc-sky-controls" role="group" aria-label="星图视角">
+          <RotationButton enabled={autoRotate} onToggle={onToggleRotation} />
           <button type="button" title="缩小" aria-label="缩小" disabled={view.zoom <= MIN_ZOOM} onClick={() => zoomBy(1 / 1.2)}><Minus size={16} /></button>
           <button type="button" title="复位" aria-label="复位" onClick={reset}><RotateCcw size={15} /></button>
           <button type="button" title="放大" aria-label="放大" disabled={view.zoom >= MAX_ZOOM} onClick={() => zoomBy(1.2)}><Plus size={16} /></button>
@@ -254,7 +330,9 @@ export function OrbitAtlas({ graph, layout, events, selectedId, onSelect, onClos
         </div>
       </header>
       {edgeHint && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
-      {selected ? <div className="cc-orbit-card"><GraphCard event={selected} orbit={view.orbit} onClose={() => onSelect(null)} onJump={onJump} /></div> :
+      {selected && projected.has(selected.event_id) ? <AnchoredGraphCard event={selected} orbit={view.orbit}
+        anchor={projected.get(selected.event_id)!} width={w} height={h} topInset={70}
+        onClose={() => onSelect(null)} onJump={onJump} /> :
         <footer className="cc-sky-footer cc-orbit-footer">
           <div className="cc-sky-key"><span><i />因果与时序</span><span><i />共享关键词</span></div>
           <span>拖动空白处环视 · <span className="hidden sm:inline">拖动星点调位 · </span>滚轮或双指缩放 · 点选记忆</span>

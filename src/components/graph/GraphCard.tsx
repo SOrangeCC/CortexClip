@@ -1,54 +1,54 @@
-import { ArrowRight, Star, X } from 'lucide-react'
+/*! From Uiverse.io by adamgiebl - https://uiverse.io/adamgiebl/new-lionfish-4
+ * MIT License, Copyright (c) adamgiebl (Adam Giebl)
+ * From Uiverse.io by pharmacist-sabot - https://uiverse.io/pharmacist-sabot/funny-gecko-48
+ * MIT License, Copyright (c) pharmacist-sabot (Suradet P150) */
+import { ArrowRight, FileText, Star, X } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
-import { APP_COLOR, C, KIND_LABEL, eventToneName } from '../../lib/theme'
+import { APP_COLOR, KIND_LABEL, eventToneName } from '../../lib/theme'
 import { pct } from '../../lib/time'
 import { SolidStar } from './SolidStar'
 import type { Orbit } from './atlasSpace'
 import './solid-star.css'
 
-interface Props {
+export interface GraphCardProps {
   event: MemoryEvent
   orbit?: Orbit
   onJump: (id: number) => void
   onClose: () => void
 }
 
-// 星图底部记忆卡：点击节点后弹出，一键跳转到时间轴上的精确位置
-export function GraphCard({ event, orbit, onJump, onClose }: Props) {
-  const color = event.is_starred ? C.violet : APP_COLOR[event.app]
+export function GraphCard({ event, orbit, onJump, onClose }: GraphCardProps) {
+  const kind = KIND_LABEL[event.kind]
   return (
-    <div className="cc-sky-card glass-strong animate-fadeUp z-20 flex items-stretch gap-4 rounded-xl p-3.5">
-      <span className="w-1 shrink-0 rounded-full" style={{ background: color, boxShadow: `0 0 12px ${color}` }} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="font-mono text-cyanx">{event.time}</span>
-          <span style={{ color }}>{event.app}</span>
-          <span className="text-slate-500">{KIND_LABEL[event.kind]}</span>
-          <span className="rounded bg-white/10 px-1.5 py-px text-[10px] text-slate-300">{eventToneName(event)}</span>
-          {event.is_starred && <Star size={11} className="fill-violetx text-violetx" />}
-          <span className="ml-auto font-mono text-slate-400">强度 {pct(event.memory_strength)}</span>
+    <section className="cc-sky-card" aria-label={`${kind}记忆卡`}>
+      <div className="cc-node-card-inner">
+        <header className="cc-node-card-header">
+          <span><FileText size={13} aria-hidden="true" />{kind}</span>
+          <time>{event.time}</time>
+          <button type="button" onClick={onClose} aria-label="关闭记忆卡"><X size={16} /></button>
+        </header>
+        <div className="cc-node-card-body" key={event.event_id}>
+          <div className="cc-star-card-title">
+            <svg viewBox="-32 -32 64 64" aria-hidden="true">
+              <SolidStar size={28} eventId={event.event_id} starred={event.is_starred} active orbit={orbit} />
+            </svg>
+            <div>
+              <p style={{ color: APP_COLOR[event.app] }}>{event.app}{event.is_starred && <Star size={11} aria-label="星标记忆" />}</p>
+              <h3>{event.window_title}</h3>
+            </div>
+          </div>
+          <p className="cc-node-card-summary">{event.summary}</p>
+          <div className="cc-node-card-tags">
+            {event.keywords.slice(0, 5).map(keyword => <span key={keyword}>{keyword}</span>)}
+          </div>
         </div>
-        <div className="cc-star-card-title mt-1">
-          <svg viewBox="-32 -32 64 64" aria-hidden="true"><SolidStar size={28} eventId={event.event_id}
-            starred={event.is_starred} active orbit={orbit} /></svg>
-          <div className="line-clamp-2 text-[13px] font-semibold leading-snug text-slate-100">{event.window_title}</div>
-        </div>
-        <p className="mt-0.5 line-clamp-2 text-[11.5px] leading-snug text-slate-400">{event.summary}</p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {event.keywords.slice(0, 5).map((k) => (
-            <span key={k} className="chip">{k}</span>
-          ))}
-        </div>
+        <footer className="cc-node-card-footer">
+          <div><span>{eventToneName(event)}</span><strong>强度 {pct(event.memory_strength)}</strong></div>
+          <button type="button" className="cc-node-card-jump" onClick={() => onJump(event.event_id)}>
+            <span data-text="跳转到时间轴">跳转到时间轴</span><ArrowRight size={13} aria-hidden="true" />
+          </button>
+        </footer>
       </div>
-      <div className="flex shrink-0 flex-col items-end justify-between">
-        <button onClick={onClose} aria-label="关闭记忆卡" className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-slate-200">
-          <X size={14} />
-        </button>
-        <button onClick={() => onJump(event.event_id)} className="btn border-cyanx/40 bg-cyanx/10 text-cyanx hover:bg-cyanx/20">
-          跳转到时间轴
-          <ArrowRight size={13} />
-        </button>
-      </div>
-    </div>
+    </section>
   )
 }

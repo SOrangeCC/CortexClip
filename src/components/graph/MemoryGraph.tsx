@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphData, MemoryEvent } from '../../types'
 import { api } from '../../api/client'
 import { useSize } from '../../lib/useSize'
 import { clamp } from '../../lib/theme'
-import { GraphCard } from './GraphCard'
+import { AnchoredGraphCard } from './AnchoredGraphCard'
+import { RotationButton, useAtlasMotion, useAtlasTween } from './atlasMotion'
 import { CHART_SIZE, useForceLayout } from './useForceLayout'
 import { skyTexture } from './starfield'
 import { useAtlasFullscreen } from './AtlasFullscreen'
@@ -35,6 +36,13 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const svgRef = useRef<SVGSVGElement>(null)
   const [graph, setGraph] = useState<GraphData>({ nodes: [], edges: [] })
   const [view, setView] = useState<View>(INITIAL)
+  const [angle, setAngle] = useState(0)
+  const [autoRotate, setAutoRotate] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const beforeFocus = useRef<View | null>(null)
+  const focused = useRef<number | null>(null)
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const { run, cancel } = useAtlasTween()
   const [hoverId, setHoverId] = useState<number | null>(null)
   const [edgeHint, setEdgeHint] = useState('')
   const [sky, setSky] = useState('')
@@ -43,7 +51,16 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const idKey = events.map(e => e.event_id).join(',')
   const byId = useMemo(() => new Map(events.map(e => [e.event_id, e])), [events])
   const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges, !expanded)
-  const positions = new Map(nodes.map(n => [n.id, n]))
+  const { interrupt } = useAtlasMotion(autoRotate && !expanded && selectedId === null && hoverId === null && Boolean(w && h), dt => {
+    if (!gesture.current) setAngle(previous => (previous + dt * .060) % (Math.PI * 2))
+  })
+  const toggleRotation = () => setAutoRotate(previous => !previous)
+  useEffect(() => {
+    const preference = matchMedia('(prefers-reduced-motion: reduce)')
+    const change = () => setAutoRotate(!preference.matches)
+    preference.addEventListener('change', change)
+    return () => preference.removeEventListener('change', change)
+  }, [])
   const selected = selectedId !== null ? byId.get(selectedId) : undefined
   const focusId = hoverId ?? selected?.event_id
   const neighbors = new Set<number>()
@@ -68,13 +85,64 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
   const chartScale = scale * view.k
   const offsetX = cx - radius + view.tx * scale
   const offsetY = cy - radius + view.ty * scale
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  // Rotate the map around its own centre; pan and zoom remain in screen axes.
+  function chartPoint(n: { x: number; y: number }) {
+    const dx = n.x - half, dy = n.y - half
+    return { x: half + cos * dx - sin * dy, y: half + sin * dx + cos * dy }
+  }
+  const displayed = new Map(nodes.map(n => [n.id, chartPoint(n)]))
+  const anchorNode = selected && displayed.get(selected.event_id)
+  const selectedIdInChart = anchorNode && selected ? selected.event_id : null
+  const focusX = anchorNode?.x
+  const focusY = anchorNode?.y
+  const anchor = anchorNode && { x: offsetX + anchorNode.x * chartScale, y: offsetY + anchorNode.y * chartScale }
+  const animateView = useCallback((target: View) => {
+    const from = viewRef.current
+    run(t => setView({
+      k: from.k + (target.k - from.k) * t,
+      tx: from.tx + (target.tx - from.tx) * t,
+      ty: from.ty + (target.ty - from.ty) * t,
+    }))
+  }, [run])
+  // Follow selection from either view. The graph's force layout can continue to
+  // settle while the card tracks the current projected position every frame.
+  useEffect(() => {
+    if (expanded || !w || !h) return
+    const id = selectedIdInChart
+    if (focused.current === id) return
+    if (id === null) {
+      if (beforeFocus.current) animateView(beforeFocus.current)
+      beforeFocus.current = null
+    } else {
+      if (focusX === undefined || focusY === undefined) return
+      const current = viewRef.current
+      beforeFocus.current ??= current
+      const k = Math.min(2.6, Math.max(1.7, beforeFocus.current.k * 1.45))
+      const x = half + (w >= 620 ? -.31 * half : 0)
+      const y = half + (w >= 620 ? -.03 : -.4) * half
+      animateView({ k, tx: x - focusX * k, ty: y - focusY * k })
+    }
+    focused.current = id
+    interrupt()
+  }, [selectedIdInChart, expanded, w, h, focusX, focusY, animateView, interrupt])
+  function zoom(factor: number, x=half, y=half) {
+    interrupt(); cancel()
+    setView(current => zoomAt(current, factor, x, y))
+  }
+  function reset() {
+    cancel(); interrupt()
+    beforeFocus.current = null; focused.current = null
+    onSelect(null); setHoverId(null); setEdgeHint(''); setAngle(0); setView(INITIAL); wake(.35)
+  }
   const labelSize = w < 600 ? 10.5 : 11.5
   const labels = placeStarLabels(nodes.flatMap(n => {
     const event = byId.get(n.id)
     if (!event) return []
     const priority = n.id === selectedId ? 4 : n.id === hoverId ? 3 : event.is_starred ? 2 :
       w > 520 && event.salience_score >= .85 ? 1 + event.salience_score : 0
-    return [{ id: n.id, text: n.label, priority, x: offsetX + n.x * chartScale, y: offsetY + n.y * chartScale,
+    const p = displayed.get(n.id)!
+    return [{ id: n.id, text: n.label, priority, x: offsetX + p.x * chartScale, y: offsetY + p.y * chartScale,
       radius: Math.max(6, (1.9 + event.memory_strength * 2.4) * chartScale * 2.9) }]
   }), labelSize, { left: cx-radius, top: cy-radius, right: cx+radius, bottom: cy+radius,
     disc: { x: cx, y: cy, radius: radius-3 } })
@@ -86,14 +154,16 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
       const dx = e.clientX - rect.left - cx, dy = e.clientY - rect.top - cy
       if (Math.hypot(dx, dy) > radius) return
       e.preventDefault()
+      interrupt(); cancel()
       setView(v => zoomAt(v, e.deltaY < 0 ? 1.1 : 1 / 1.1, half + dx / scale, half + dy / scale))
     }
     svg.addEventListener('wheel', wheel, { passive: false })
     return () => svg.removeEventListener('wheel', wheel)
-  }, [radius, cx, cy, scale])
+  }, [radius, cx, cy, scale, interrupt, cancel])
 
   function start(e: React.PointerEvent<SVGElement>, nodeId: number | null) {
     if (e.button !== 0 || gesture.current) return
+    interrupt(); cancel()
     e.stopPropagation()
     svgRef.current?.setPointerCapture(e.pointerId)
     gesture.current = { nodeId, pointerId: e.pointerId, x: e.clientX, y: e.clientY, view, moved: false }
@@ -109,7 +179,8 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
       const rect = e.currentTarget.getBoundingClientRect()
       const x = half + (e.clientX - rect.left - cx) / scale
       const y = half + (e.clientY - rect.top - cy) / scale
-      drag(d.nodeId, (x - view.tx) / view.k, (y - view.ty) / view.k)
+      const dx = (x-view.tx)/view.k-half, dy = (y-view.ty)/view.k-half
+      drag(d.nodeId, half+cos*dx+sin*dy, half-sin*dx+cos*dy)
     } else {
       setView({ ...d.view, tx: d.view.tx + dx / scale, ty: d.view.ty + dy / scale })
     }
@@ -118,6 +189,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
     const d = gesture.current
     if (!d || d.pointerId !== e.pointerId) return
     gesture.current = null
+    interrupt()
     if (d.nodeId !== null) release(d.nodeId)
     if (!d.moved && !cancelled) onSelect(d.nodeId)
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
@@ -128,10 +200,11 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
       <header className="cc-sky-header">
         <div><h2>情景联想星图</h2><p>{nodes.length} 个记忆星点 · {graph.edges.length} 条关联</p></div>
         <div className="cc-sky-controls" role="group" aria-label="星图视角">
-          <button type="button" title="缩小" aria-label="缩小" disabled={view.k <= .5} onClick={() => setView(v => zoomAt(v, 1 / 1.2, half, half))}><Minus size={14} /></button>
-          <button type="button" title="复位" aria-label="复位" onClick={() => { setView(INITIAL); setEdgeHint(''); wake(.35) }}><RotateCcw size={13} /></button>
-          <button type="button" title="放大" aria-label="放大" disabled={view.k >= 2.6} onClick={() => setView(v => zoomAt(v, 1.2, half, half))}><Plus size={14} /></button>
-          <button type="button" className="cc-sky-expand" onClick={toggleFullscreen} aria-haspopup="dialog"><Maximize2 size={14} /><span>全屏探索</span></button>
+          <RotationButton enabled={autoRotate} onToggle={toggleRotation} />
+          <button type="button" title="缩小" aria-label="缩小" disabled={view.k <= .5} onClick={() => zoom(1 / 1.2)}><Minus size={14} /></button>
+          <button type="button" title="复位" aria-label="复位" onClick={reset}><RotateCcw size={13} /></button>
+          <button type="button" title="放大" aria-label="放大" disabled={view.k >= 2.6} onClick={() => zoom(1.2)}><Plus size={14} /></button>
+          <button type="button" className="cc-sky-expand" onClick={toggleFullscreen} aria-label="全屏探索" title="全屏探索" aria-haspopup="dialog"><Maximize2 size={14} /><span>全屏探索</span></button>
         </div>
       </header>
       <div ref={ref} className="cc-sky-viewport">
@@ -139,7 +212,8 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
           onPointerUp={end} onPointerCancel={e => end(e, true)} onLostPointerCapture={e => end(e, true)}>
           <defs>
             <clipPath id={uid + '-disc'}><circle cx={cx} cy={cy} r={radius} /></clipPath>
-            <pattern id={uid + '-field'} patternUnits="userSpaceOnUse" width={CHART_SIZE} height={CHART_SIZE}>
+            <pattern id={uid + '-field'} patternUnits="userSpaceOnUse" width={CHART_SIZE} height={CHART_SIZE}
+              patternTransform={`rotate(${angle*180/Math.PI} ${half} ${half})`}>
               {sky && <image href={sky} width={CHART_SIZE} height={CHART_SIZE} />}
             </pattern>
             <radialGradient id={uid + '-light'}>
@@ -162,12 +236,12 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
             <g transform={`translate(${cx-radius} ${cy-radius}) scale(${scale})`}>
               <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
                 {graph.edges.map(edge => {
-                  const a = positions.get(edge.source), b = positions.get(edge.target)
-                  if (!a || !b || !byId.has(a.id) || !byId.has(b.id)) return null
+                  const a = displayed.get(edge.source), b = displayed.get(edge.target)
+                  if (!a || !b || !byId.has(edge.source) || !byId.has(edge.target)) return null
                   const hot = edge.source === focusId || edge.target === focusId
                   const shared = edge.kind === 'keyword'
                   return (
-                    <g key={`${a.id}-${b.id}-${edge.kind}`}>
+                    <g key={`${edge.source}-${edge.target}-${edge.kind}`}>
                       <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={shared ? '#c1b5f3' : '#f5d999'}
                         strokeOpacity={hot ? 1 : focusId !== undefined ? .20 : shared ? .56 : .8}
                         strokeWidth={hot ? 1.65 : .95} strokeDasharray={shared ? '3 4' : undefined} vectorEffect="non-scaling-stroke" />
@@ -182,10 +256,11 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                   const strong = clamp(ev.memory_strength, 0, 1)
                   const hot = n.id === focusId
                   const label = labels.get(n.id)
+                  const p = displayed.get(n.id)!
                   const core = 1.9 + strong * 2.4
                   const color = ev.is_starred ? '#dbb8ff' : '#fff0ba'
                   return (
-                    <g key={n.id} transform={`translate(${n.x} ${n.y})`} className="cc-memory-star" tabIndex={0} role="button"
+                    <g key={n.id} data-event-id={n.id} transform={`translate(${p.x} ${p.y})`} className="cc-memory-star" tabIndex={0} role="button"
                       aria-label={`${ev.time}，${n.label}，${ev.app}`} aria-pressed={n.id === selectedId}
                       opacity={focusId === undefined || hot || neighbors.has(n.id) ? 1 : .48}
                       onPointerDown={e => start(e, n.id)} onPointerEnter={() => setHoverId(n.id)} onPointerLeave={() => setHoverId(null)}
@@ -196,7 +271,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
                         <circle className="cc-stellar-halo" r={core * 4.2} fill={`url(#${uid}-light)`} style={{ animationDelay: `${-(n.id % 11) * .47}s` }} />
                         <SolidStar size={core * 2.9} eventId={n.id} active={hot || n.id === selectedId} starred={ev.is_starred} />
                         {(hot || n.id === selectedId || ev.is_starred) && <circle r={core*2.9+3} fill="none" stroke={color} strokeOpacity=".7" strokeWidth=".9" />}
-                        {label && <text x={(label.x - offsetX) / chartScale - n.x} y={(label.y - offsetY) / chartScale - n.y}
+                        {label && <text x={(label.x - offsetX) / chartScale - p.x} y={(label.y - offsetY) / chartScale - p.y}
                           className="cc-sky-label" fontFamily={STAR_LABEL_FONT} fontSize={labelSize / chartScale}>{n.label}</text>}
                       </g>
                     </g>
@@ -212,13 +287,13 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
           <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#b5ad91" strokeOpacity=".56" strokeWidth=".8" pointerEvents="none" />
         </svg>
         {edgeHint && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
+        {!expanded && selected && anchor && <AnchoredGraphCard event={selected} anchor={anchor} width={w} height={h}
+          onJump={onJump} onClose={() => { setHoverId(null); onSelect(null) }} />}
       </div>
-      {selected ? <GraphCard event={selected} onJump={onJump} onClose={() => onSelect(null)} /> : (
         <footer className="cc-sky-footer">
           <div className="cc-sky-key"><span><i />因果与时序</span><span><i />共享关键词</span></div>
           <span>点击星点回看记忆</span>
         </footer>
-      )}
     </>
   )
 
@@ -226,6 +301,7 @@ export function MemoryGraph({ events, selectedId, onSelect, onJump }: Props) {
     <div ref={panelRef} className="cc-sky-panel" data-expanded={expanded}>
       <div className={expanded ? 'hidden' : 'contents'}>{preview}</div>
       {expanded && <OrbitAtlas graph={graph} layout={nodes} events={events} selectedId={selectedId} onSelect={onSelect}
+        autoRotate={autoRotate} onToggleRotation={toggleRotation}
         onClose={toggleFullscreen} onJump={id => { toggleFullscreen(); onJump(id) }} />}
     </div>
   )
