@@ -17,6 +17,7 @@ injectable so the offline tests can run the whole sequence with no hardware.
 from __future__ import annotations
 
 import time
+from threading import Event
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -114,11 +115,14 @@ def new_session_id(root: Path, clock: Callable[[], float] = time.time) -> str:
     return candidate
 
 
-def _idle_for(seconds: float, sleep: Callable[[float], None]) -> None:
+def _idle_for(seconds: float, sleep: Callable[[float], None], stop_event: Optional[Event] = None) -> None:
     remaining = max(0.0, float(seconds))
     while remaining > 0:
         chunk = min(_IDLE_CHUNK_SECONDS, remaining)
-        sleep(chunk)
+        if stop_event is None:
+            sleep(chunk)
+        elif stop_event.wait(chunk):
+            break
         remaining -= chunk
 
 
@@ -126,7 +130,7 @@ def run_capture(
     root: Path,
     session_id: Optional[str] = None,
     *,
-    duration: float = 60.0,
+    duration: Optional[float] = 60.0,
     interval: float = DEFAULT_INTERVAL_SECONDS,
     segment_seconds: float = DEFAULT_SEGMENT_SECONDS,
     screen: bool = True,
@@ -141,12 +145,15 @@ def run_capture(
     clock: Callable[[], float] = time.time,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    stop_event: Optional[Event] = None,
 ) -> CaptureSummary:
     """Capture for ``duration`` seconds and return a summary of the session."""
     root = Path(root)
     if not screen and not audio:
         raise ValueError("capture needs at least one of screen or audio")
-    if float(duration) < 0:
+    if duration is None and stop_event is None:
+        raise ValueError("unbounded capture requires a stop event")
+    if duration is not None and float(duration) < 0:
         raise ValueError("duration must not be negative")
     if float(interval) <= 0:
         raise ValueError("interval must be greater than zero")
@@ -182,13 +189,14 @@ def run_capture(
 
     started_ms = int(round(float(clock()) * 1000.0))
     store = TimelineStore.open(db_path)
+    session_start = store.get_meta("started_at_ms") or started_ms
     store.set_meta({
         "schema_version": SCHEMA_VERSION,
         "session_id": session_id,
-        "started_at_ms": started_ms,
+        "started_at_ms": session_start,
         "interval_ms": int(round(float(interval) * 1000.0)),
         "segment_ms": int(round(float(segment_seconds) * 1000.0)),
-        "requested_duration_ms": int(round(float(duration) * 1000.0)),
+        "requested_duration_ms": None if duration is None else int(round(float(duration) * 1000.0)),
         "screen": screen,
         "audio": audio,
         "status": "recording",
@@ -255,9 +263,10 @@ def run_capture(
                 monotonic=monotonic,
                 sleep=sleep,
             )
-            ticks = sampler.run(float(duration), record_tick)
+            ticks = sampler.run(float("inf") if duration is None else duration,
+                                record_tick, stop_event=stop_event)
         else:
-            _idle_for(float(duration), sleep)
+            _idle_for(float("inf") if duration is None else duration, sleep, stop_event)
     except KeyboardInterrupt:
         status = "interrupted"
     except BaseException:
@@ -299,7 +308,8 @@ def run_capture(
         frames_dir=str(frames),
         audio_dir=str(audio_path_dir),
         status=status,
-        requested_duration_seconds=float(duration),
+        requested_duration_seconds=((ended_ms - started_ms) / 1000.0
+                                    if duration is None else float(duration)),
         elapsed_seconds=max(0.0, (ended_ms - started_ms) / 1000.0),
         started_at_ms=started_ms,
         ended_at_ms=ended_ms,
