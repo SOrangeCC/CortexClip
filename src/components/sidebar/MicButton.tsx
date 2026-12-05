@@ -55,12 +55,12 @@ export function MicButton({ disabled, onText, onSubmit, onNotice }: Props) {
       disabled={disabled}
       aria-label="按住说话"
       title="按住说话，松开发送"
-      className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-all ${
-        active ? 'border-emeraldx bg-emeraldx/25 text-emeraldx shadow-[0_0_18px_#10B981]' : 'border-white/15 bg-white/5 text-slate-300 hover:border-emeraldx/60 hover:text-emeraldx'
+      className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all ${
+        active ? 'bg-emeraldx text-white' : 'bg-fill text-label hover:bg-fillstrong'
       } disabled:opacity-40`}
     >
       {active && <span className="pulse-ring absolute inset-0 rounded-full border border-emeraldx" />}
-      <Mic size={16} />
+      <Mic size={16} strokeWidth={1.8} />
     </button>
   )
 }

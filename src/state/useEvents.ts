@@ -28,8 +28,10 @@ export function useEvents(notify: Notify) {
     银行网页: true,
   })
   const flashTimer = useRef<number | undefined>(undefined)
+  const rawRef = useRef<MemoryEvent[]>([])
 
   const hours = hoursAt(forgetPos)
+  rawRef.current = raw
   const events = useMemo(() => applyForgetting(raw, hours), [raw, hours])
   const attention = useMemo(() => computeAttention(raw), [raw])
   const selected = useMemo(() => events.find((e) => e.event_id === selectedId) ?? null, [events, selectedId])
@@ -67,7 +69,7 @@ export function useEvents(notify: Notify) {
       setRaw((list) =>
         list.map((e) => (e.event_id === id ? { ...e, is_starred: res.is_starred, memory_strength: res.memory_strength } : e)),
       )
-      if (next) notify('success', `⭐ 突触强化完成：${shortTime(cur.time)} 的记忆已固化为长期记忆，不再随时间遗忘`)
+      if (next) notify('success', `突触强化完成：${shortTime(cur.time)} 的记忆已固化为长期记忆，不再随时间遗忘`)
       else notify('info', '已取消星标，该记忆将重新沿遗忘曲线衰减')
     },
     [raw, notify],
@@ -79,16 +81,12 @@ export function useEvents(notify: Notify) {
     const tick = window.setInterval(() => setElapsed((n) => n + 1), 1000)
     const feed = window.setInterval(() => {
       void api.recordTick().then((list) => {
-        setRaw((prev) => {
-          const known = new Set(prev.map((e) => e.event_id))
-          const fresh = list.filter((e) => !known.has(e.event_id))
-          const newest = fresh[fresh.length - 1]
-          if (newest) {
-            flash(newest.event_id)
-            if (newest.salience_score >= HIGH_SALIENCE) notify('warn', `捕获高显著事件：${shortTime(newest.time)} ${newest.app}`)
-          }
-          return list
-        })
+        const known = new Set(rawRef.current.map((e) => e.event_id))
+        const newest = list.filter((e) => !known.has(e.event_id)).pop()
+        setRaw(list)
+        if (!newest) return
+        flash(newest.event_id)
+        if (newest.salience_score >= HIGH_SALIENCE) notify('warn', `捕获高显著事件：${shortTime(newest.time)} ${newest.app}`)
       })
     }, RECORD_INTERVAL_MS)
     return () => {
@@ -98,25 +96,21 @@ export function useEvents(notify: Notify) {
   }, [recording, flash, notify])
 
   const toggleRecording = useCallback(() => {
-    setRecording((on) => {
-      if (on) notify('info', '已暂停采集，本地时间轴保持不变')
-      else {
-        setElapsed(0)
-        notify('success', '开始本地采集：屏幕 + 麦克风，数据不出设备')
-      }
-      return !on
-    })
-  }, [notify])
+    if (recording) notify('info', '已暂停采集，本地时间轴保持不变')
+    else {
+      setElapsed(0)
+      notify('success', '开始本地采集：屏幕 + 麦克风，数据不出设备')
+    }
+    setRecording(!recording)
+  }, [recording, notify])
 
   const toggleBlacklist = useCallback(
     (app: BlacklistApp) => {
-      setBlacklist((b) => {
-        const on = !b[app]
-        notify(on ? 'success' : 'warn', on ? `已屏蔽「${app}」，该应用画面不会被采集` : `已解除「${app}」屏蔽，请注意隐私风险`)
-        return { ...b, [app]: on }
-      })
+      const on = !blacklist[app]
+      notify(on ? 'success' : 'warn', on ? `已屏蔽「${app}」，该应用画面不会被采集` : `已解除「${app}」屏蔽，请注意隐私风险`)
+      setBlacklist((b) => ({ ...b, [app]: on }))
     },
-    [notify],
+    [blacklist, notify],
   )
 
   // 一键遗忘最近 5 分钟：物理删除时间轴末尾 2 条事件
@@ -130,7 +124,7 @@ export function useEvents(notify: Notify) {
     const remaining = raw.filter((e) => !gone.includes(e.event_id))
     setRaw(remaining)
     setSelectedId((cur) => (cur !== null && gone.includes(cur) ? remaining[remaining.length - 1]?.event_id ?? null : cur))
-    notify('error', `🛡️ 已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
+    notify('error', `已物理删除最近 5 分钟的 ${gone.length} 条记忆，数据无法恢复`)
   }, [raw, notify])
 
   return {

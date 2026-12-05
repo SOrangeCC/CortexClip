@@ -65,7 +65,7 @@ export const mockBackend = {
     const kindName = hit.target.kind === 'issue' ? 'GitHub Issue' : hit.target.app
     return {
       triggered: true,
-      message: `✨ 既视感唤醒：${minutes} 分钟前你在 ${kindName} 查阅过高度相似的 CUDA OOM 解法（相似度 ${Math.round(hit.value * 100)}%），点击一键回溯`,
+      message: `既视感唤醒：${minutes} 分钟前你在 ${kindName} 查阅过高度相似的 CUDA OOM 解法（相似度 ${Math.round(hit.value * 100)}%），点击一键回溯`,
       related_event_id: hit.target.event_id,
       similarity: hit.value,
     }
