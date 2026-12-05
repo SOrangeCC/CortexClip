@@ -21,7 +21,7 @@ from threading import Event
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from ..storage import paths
 from .audio_recorder import (
@@ -70,6 +70,7 @@ class CaptureSummary:
     screen: bool = True
     audio: bool = True
     warnings: List[str] = field(default_factory=list)
+    excluded_ticks: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -91,6 +92,7 @@ class CaptureSummary:
             "screen": self.screen,
             "audio": self.audio,
             "warnings": list(self.warnings),
+            "excluded_ticks": self.excluded_ticks,
         }
 
 
@@ -126,6 +128,22 @@ def _idle_for(seconds: float, sleep: Callable[[float], None], stop_event: Option
         remaining -= chunk
 
 
+def _window_filter(processes: Sequence[str], titles: Sequence[str]) -> Optional[Callable[[WindowInfo], bool]]:
+    process_names = {name.strip().casefold().removesuffix(".exe") for name in processes if name.strip()}
+    title_terms = tuple(name.strip().casefold() for name in titles if name.strip())
+    if not process_names and not title_terms:
+        return None
+
+    def allowed(window: WindowInfo) -> bool:
+        process = window.process_name.casefold().removesuffix(".exe")
+        title = window.title.casefold()
+        process_ok = not process_names or (bool(process) and process not in process_names)
+        title_ok = not title_terms or (bool(title) and not any(term in title for term in title_terms))
+        return process_ok and title_ok
+
+    return allowed
+
+
 def run_capture(
     root: Path,
     session_id: Optional[str] = None,
@@ -146,6 +164,8 @@ def run_capture(
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     stop_event: Optional[Event] = None,
+    exclude_processes: Sequence[str] = (),
+    exclude_window_titles: Sequence[str] = (),
 ) -> CaptureSummary:
     """Capture for ``duration`` seconds and return a summary of the session."""
     root = Path(root)
@@ -169,6 +189,15 @@ def run_capture(
     session_id = _valid_session_id(session_id)
 
     warnings: List[str] = []
+    allow_window = _window_filter(exclude_processes, exclude_window_titles)
+    if allow_window is not None:
+        if not screen:
+            raise ValueError("window exclusions require screen capture")
+        if audio:
+            # Audio is continuous between screenshots, so it cannot follow a
+            # periodically checked foreground-window rule.
+            warnings.append("Audio capture is disabled for sessions with window exclusions")
+            audio = False
     if screen and grabber is None:
         # Fail before a session folder is created, not halfway through a run.
         ensure_screen_backend()
@@ -262,6 +291,7 @@ def run_capture(
                 clock=clock,
                 monotonic=monotonic,
                 sleep=sleep,
+                window_allowed=allow_window,
             )
             ticks = sampler.run(float("inf") if duration is None else duration,
                                 record_tick, stop_event=stop_event)
@@ -293,6 +323,7 @@ def run_capture(
                 "ticks": ticks,
                 "keyframes": keyframes,
                 "duplicates": duplicates,
+                "excluded_ticks": ticks - keyframes - duplicates,
                 "events": events,
                 "audio_segments": (len(recorder.segments())
                                    if recorder is not None else 0),
@@ -321,4 +352,5 @@ def run_capture(
         screen=screen,
         audio=audio,
         warnings=warnings,
+        excluded_ticks=ticks - keyframes - duplicates,
     )

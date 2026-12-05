@@ -47,16 +47,26 @@ $env:CORTEX_ASR_MODEL = (Resolve-Path '.scratch/models/ggml-tiny.bin').Path
 $env:CORTEX_VLM_ENDPOINT = 'http://127.0.0.1:11434/v1'
 $env:CORTEX_VLM_SERVER_MODEL = 'qwen3.5:9b'
 $env:CORTEX_VLM_TIMEOUT = '180'
+python -m app.cli.main doctor --probe
 python -m app.api.server
 ```
 
+The doctor reports desktop access, available audio devices, FFmpeg and Whisper
+support, and the configured models. With `--probe` it captures one screen frame
+and samples the audio device in memory, and checks loopback model lists. Status
+`degraded` indicates that some features are unavailable or using a fallback.
+
 FastAPI listens at `http://127.0.0.1:8000` with interactive docs at `/docs`.
 Set `CORTEX_ROOT` to use a different capture root. Select **Live** in the
-frontend to read the latest capture. Unknown session IDs used by read endpoints
-fall back to the session with the latest captured evidence, with the resolved ID
-in `X-Cortex-Session`. Timeline responses to the localhost browser include
+frontend to read a capture. Timeline and analysis requests with unknown IDs use
+the latest available capture, with the resolved ID in `X-Cortex-Session`.
+For the legacy frontend, `demo-session-001` keeps its first resolved session
+for the life of the server so a star click targets the original timeline.
+Use the actual session ID from `GET /api/sessions` for control requests.
+Timeline responses to the localhost browser include
 clip-relative ASR offsets for the existing player. Standalone requests get
-local `HH:MM:SS` transcript times.
+local `HH:MM:SS` transcript times and a consolidation `ratio` between 0 and 1.
+Both callers receive `redundancy_percent` on consolidation.
 
 To index an existing capture, run ASR before rebuilding its visual index:
 
@@ -77,13 +87,22 @@ The session routes below are relative to `/api/sessions/{session_id}`.
 
 | Operation | Request |
 | --- | --- |
-| Start capture | `POST /record/start` with `{"duration":null,"interval":2}`. A null duration records until stopped. |
+| Start capture | `POST /record/start` with `{"duration":null,"interval":2}`. A null duration records until stopped. Optional `exclude_processes` and `exclude_window_titles` apply for the full run. |
 | Stop capture | `POST /record/stop`, then poll `GET /record/status` through `stopping` and `indexing` to `stopped` or `failed`. |
-| Export | `GET /export` starts a background job and returns 202. Poll `GET /export/status` for `ready` and the local ZIP path. Clips use captured keyframes and available audio. |
-| Forget recent | `DELETE /recent?minutes=5` removes the last five minutes of captured evidence. A JSON body with `since_ms` supports an explicit millisecond cutoff. An overlapping audio chunk is removed in full, and the generated pack is invalidated. |
+| Export | `GET /export` starts a background job and returns 202. Poll `GET /export/status` for `ready`, the local ZIP path, and `download_url`. The download is available from the same service run. Clips use captured keyframes and available audio. |
+| Forget recent | `DELETE /recent?minutes=5` removes the last five minutes of captured evidence. A JSON body with `since_ms` supports an explicit millisecond cutoff. An overlapping audio chunk is removed in full, and the generated pack is invalidated. If the OS locks a file, the API returns 503 and withholds the affected files until the deletion can be retried. |
 
 The existing frontend's Live recording, export, and privacy buttons still need
 to call these control routes. The routes work directly through HTTP now.
+
+Window exclusions match the foreground executable name (the `.exe` suffix is
+optional) or a literal substring of its title, ignoring case. For example
+`{"exclude_processes":["WeChat.exe"],"exclude_window_titles":["Personal Vault"]}`.
+The CLI equivalents are `--exclude-process` and `--exclude-window-title`.
+When any exclusion is active, CortexClip skips matching or unidentified
+foreground windows and disables audio for the run. A foreground window switch
+during a screenshot discards that frame. The screenshot still covers the
+selected display, so private windows visible in the background remain in scope.
 
 ### Desktop and CLI
 

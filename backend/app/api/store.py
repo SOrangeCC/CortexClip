@@ -82,6 +82,18 @@ class SessionReader:
             ).fetchone()
             return dict(session_id=self.session_id, events=row[0], start_ms=row[1], end_ms=row[2])
 
+    def purge_pending(self, path: Path | None = None) -> bool:
+        with self.lock:
+            if not self.index._table_exists("capture_purge_pending"):
+                return False
+            if path is None:
+                row = self.db.execute("SELECT 1 FROM capture_purge_pending LIMIT 1").fetchone()
+            else:
+                row = self.db.execute(
+                    "SELECT 1 FROM capture_purge_pending WHERE path = ?", (str(path),),
+                ).fetchone()
+            return row is not None
+
     def _interval_ms(self) -> int:
         row = self.db.execute("SELECT value FROM capture_meta WHERE key = 'interval_ms'").fetchone()
         try:
@@ -170,6 +182,7 @@ class Sessions:
         self.directory = self.root / "sessions"
         self.lock = RLock()
         self.readers: dict[str, SessionReader] = {}
+        self.demo_session_id: str | None = None
 
     def open(self, session_id: str) -> SessionReader:
         session_id = session_name(session_id)
@@ -193,13 +206,25 @@ class Sessions:
                 continue
         return sorted(stats, key=lambda entry: (entry["end_ms"] or -1, entry["session_id"]), reverse=True)
 
-    def resolve(self, requested: str) -> SessionReader:
+    def resolve(self, requested: str, *, fallback: bool = True) -> SessionReader:
+        if requested == "demo-session-001" and self.demo_session_id is not None:
+            return self.open(self.demo_session_id)
         try:
             return self.open(requested)
         except FileNotFoundError:
-            if available := self.available():
-                return self.open(available[0]["session_id"])
-            raise
+            if not fallback:
+                raise
+            with self.lock:
+                if requested == "demo-session-001" and self.demo_session_id is not None:
+                    return self.open(self.demo_session_id)
+                if available := self.available():
+                    reader = self.open(available[0]["session_id"])
+                    if requested == "demo-session-001":
+                        # The old frontend identifies events only by ID.
+                        # Keep its implicit session stable for this service run.
+                        self.demo_session_id = reader.session_id
+                    return reader
+                raise
 
     def close(self):
         with self.lock:

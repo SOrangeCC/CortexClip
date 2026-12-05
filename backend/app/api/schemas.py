@@ -1,4 +1,9 @@
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
+
+
+Exclusion = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 
 
 class RecallRequest(BaseModel):
@@ -12,6 +17,8 @@ class StarRequest(BaseModel):
 class RecordRequest(BaseModel):
     duration: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     interval: float = Field(default=3.0, gt=0, allow_inf_nan=False)
+    exclude_processes: list[Exclusion] = Field(default_factory=list, max_length=32)
+    exclude_window_titles: list[Exclusion] = Field(default_factory=list, max_length=32)
 
 
 class DeleteRecentRequest(BaseModel):
