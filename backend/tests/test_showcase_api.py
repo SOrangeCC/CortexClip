@@ -17,13 +17,11 @@ Image = pytest.importorskip("PIL.Image")
 import uvicorn
 
 from app.api.server import create_app
-from app.asr.backend import FakeASRBackend
 from app.asr.capture_asr import run_asr_for_capture
 from app.capture.session_store import TimelineStore
 from app.vlm.indexer import index_session
-from app.vlm.local_vlm import MockVLMBackend
 
-from test_capture_asr import _write_wav
+from test_capture_asr import FixtureTranscriber, FixtureVision, _write_wav
 
 ORIGIN = 1_796_440_000_000
 PREFIX = "/api/sessions"
@@ -61,8 +59,8 @@ def _seed_with_real_images(root):
                 frame_diff_score=0.2,
             )
         store.log_event(timestamp_ms=ORIGIN + 312_000, is_duplicate=True)
-    run_asr_for_capture(root, directory.name, FakeASRBackend())
-    assert index_session(root, directory.name, MockVLMBackend()).asr_segments_used == 2
+    run_asr_for_capture(root, directory.name, FixtureTranscriber())
+    assert index_session(root, directory.name, FixtureVision()).asr_segments_used == 2
     return directory
 
 

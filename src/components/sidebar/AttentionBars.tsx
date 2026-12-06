@@ -6,7 +6,6 @@ interface Props {
   items: AttentionItem[]
 }
 
-// 个人注意力偏好：每次星标巩固都会强化对应主题（突触强化）
 export function AttentionBars({ items }: Props) {
   const eased = useEasedList(items.map((i) => i.value), 700)
   return (
@@ -16,15 +15,16 @@ export function AttentionBars({ items }: Props) {
           <TrendingUp size={14} strokeWidth={1.8} className="text-label2" />
           个人注意力偏好
         </span>
-        <span className="text-[11px] text-label2">随星标实时更新</span>
+        <span className="text-[11px] text-label2">按应用统计切片占比</span>
       </div>
       <div className="space-y-3">
+        {!items.length && <p className="text-[12px] text-label2">采集到情景切片后显示应用占比。</p>}
         {items.map((it, i) => (
           <div key={it.topic}>
             <div className="mb-1 flex items-center justify-between text-[12px]">
               <span className="text-label">{it.topic}</span>
               <span className="flex items-center gap-1.5 tabular-nums">
-                {it.starredCount > 0 && <span className="rounded-full bg-violetx/25 px-1.5 text-[10.5px] text-violetx">+{it.starredCount * 4}</span>}
+                {it.starredCount > 0 && <span className="rounded-full bg-violetx/25 px-1.5 text-[10.5px] text-violetx">已星标 {it.starredCount}</span>}
                 <span className="text-label2">{Math.round(eased[i] ?? it.value)}%</span>
               </span>
             </div>

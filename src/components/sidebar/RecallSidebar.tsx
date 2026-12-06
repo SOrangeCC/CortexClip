@@ -3,7 +3,6 @@ import { ChevronDown, CornerDownLeft, Trash2 } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import type { AttentionItem } from '../../lib/attention'
 import type { ChatMsg } from '../../state/useRecall'
-import { DEMO_PHRASES } from '../../lib/speech'
 import { CortexLogo, type MascotMood } from '../CortexLogo'
 import { AttentionBars } from './AttentionBars'
 import { HitCard } from './HitCard'
@@ -76,7 +75,7 @@ export function RecallSidebar({ chatOnly = false, initialQuery = '', attention, 
         <CortexLogo size={26} mood={assistantMood} className="shrink-0" />
         <details className="recall-prompts">
           <summary>试试这些问题<ChevronDown size={15}/></summary>
-          <div>{DEMO_PHRASES.map(q => <button key={q} type="button" disabled={busy} onClick={() => send(q)}>
+          <div>{['最近使用了哪些应用？', '帮我找出这次录制中的关键片段。'].map(q => <button key={q} type="button" disabled={busy} onClick={() => send(q)}>
             <CornerDownLeft size={14}/>{q}
           </button>)}</div>
         </details>

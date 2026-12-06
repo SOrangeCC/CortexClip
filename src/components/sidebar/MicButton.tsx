@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Mic } from 'lucide-react'
-import { speechSupported, startVoice, type VoiceSession } from '../../lib/speech'
+import { startVoice, type VoiceSession } from '../../lib/speech'
 
 interface Props {
   disabled?: boolean
@@ -9,7 +9,6 @@ interface Props {
   onNotice: (msg: string) => void
 }
 
-// 按住说话：优先浏览器 Web Speech API（zh-CN），不支持或无权限时降级为模拟语音输入
 export function MicButton({ disabled, onText, onSubmit, onNotice }: Props) {
   const [active, setActive] = useState(false)
   const sessionRef = useRef<VoiceSession | null>(null)
@@ -23,7 +22,6 @@ export function MicButton({ disabled, onText, onSubmit, onNotice }: Props) {
     textRef.current = ''
     submitted.current = false
     setActive(true)
-    if (!speechSupported()) onNotice('当前浏览器不支持 Web Speech API，已启用模拟语音输入演示')
     sessionRef.current = startVoice({
       onText: (t) => {
         textRef.current = t

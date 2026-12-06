@@ -25,7 +25,6 @@ interface Props {
   onSyncShield: (shield: PrivacyShieldStatus) => void
   onEnableAllBlacklist: () => void
   onForget: () => void
-  mock: boolean
   liveSessionId: string | null
   recording: boolean
   forgetBusy: boolean
@@ -40,12 +39,10 @@ const ICON: Record<BlacklistApp, LucideIcon> = {
 }
 
 function GlobalPrivacyShieldSetting({
-  mock,
   recording,
   onSyncShield,
   onEnableAllBlacklist,
 }: {
-  mock: boolean
   recording: boolean
   onSyncShield: (shield: PrivacyShieldStatus) => void
   onEnableAllBlacklist: () => void
@@ -62,17 +59,6 @@ function GlobalPrivacyShieldSetting({
     setBusy(true)
     setError('')
     try {
-      if (mock) {
-        const state = next === undefined
-          ? await api.getGlobalPrivacyShield(true)
-          : await api.setGlobalPrivacyShield(next, true)
-        if (version === request.current) {
-          setEnabled(state.enabled)
-          setPrivacyMode(null)
-          if (next === true) onEnableAllBlacklist()
-        }
-        return
-      }
       if (next === undefined) {
         try {
           const pm = await api.getPrivacyMode()
@@ -83,7 +69,7 @@ function GlobalPrivacyShieldSetting({
           }
           return
         } catch {
-          const state = await api.getGlobalPrivacyShield(false)
+          const state = await api.getGlobalPrivacyShield()
           if (version === request.current) {
             setEnabled(state.enabled)
             setPrivacyMode(null)
@@ -101,12 +87,12 @@ function GlobalPrivacyShieldSetting({
     } catch (err) {
       if (version === request.current) {
         setEnabled(null)
-        setError(mock ? '无法访问浏览器中的演示设置' : apiErrorMessage(err))
+        setError(apiErrorMessage(err))
       }
     } finally {
       if (version === request.current) setBusy(false)
     }
-  }, [mock, onEnableAllBlacklist, onSyncShield])
+  }, [onEnableAllBlacklist, onSyncShield])
 
   useEffect(() => {
     void sync()
@@ -114,7 +100,7 @@ function GlobalPrivacyShieldSetting({
   }, [sync])
 
   useEffect(() => {
-    if (mock || !enabled || privacyMode?.server_status !== 'starting') return
+    if (!enabled || privacyMode?.server_status !== 'starting') return
     let cancelled = false
     const timer = window.setInterval(() => {
       void api.getPrivacyMode().then((pm) => {
@@ -128,16 +114,11 @@ function GlobalPrivacyShieldSetting({
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [mock, enabled, privacyMode?.server_status])
+  }, [enabled, privacyMode?.server_status])
 
   const statusText = (() => {
     if (error) return null
     if (enabled === null) return '正在读取隐私模式状态…'
-    if (mock) {
-      return enabled
-        ? '已模拟全局隐私模式：切换至本地 Gemma 4 12B，云端请求阻断且默认启用全部 4 项隐私盾规则。'
-        : '开启后将模拟切换到本地 Gemma 4 12B 全链路接管，并自动开启全部隐私盾。'
-    }
     if (!enabled) {
       return '开启后将切换至本地 Gemma 4 12B 接管全部 VLM / ASR / 召回，阻断云端 API，并默认开启所有隐私盾规则。'
     }
@@ -183,7 +164,6 @@ export function PrivacyShield({
   onSyncShield,
   onEnableAllBlacklist,
   onForget,
-  mock,
   liveSessionId,
   recording,
   forgetBusy,
@@ -191,15 +171,15 @@ export function PrivacyShield({
 }: Props) {
   const [open, setOpen] = useState(false)
   const [customInput, setCustomInput] = useState('')
-  const [target, setTarget] = useState<{ mock: boolean; sessionId: string | null } | null>(null)
+  const [target, setTarget] = useState<string | null>(null)
   const id = useId()
   const box = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const forget = useRef<HTMLButtonElement>(null)
   const active = BLACKLIST_APPS.filter((a) => blacklist[a]).length + customApps.length
-  const forgetBlocked = forgetBusy || recording || (!mock && (liveLoading || !liveSessionId))
-  const confirming = target !== null && target.mock === mock && target.sessionId === liveSessionId
+  const forgetBlocked = forgetBusy || recording || (liveLoading || !liveSessionId)
+  const confirming = target !== null && target === liveSessionId
 
   const submitCustomApp = () => {
     const clean = customInput.trim()
@@ -253,7 +233,7 @@ export function PrivacyShield({
 
   useEffect(() => {
     setTarget(null)
-  }, [mock, liveSessionId])
+  }, [liveSessionId])
 
   return (
     <div ref={box} className="relative">
@@ -269,14 +249,12 @@ export function PrivacyShield({
       {open && (
         <div id={id} role="region" aria-label="隐私盾设置" className="cc-privacy-menu animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[320px] max-h-[calc(100vh-88px)] overflow-y-auto scroll-thin rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
           <GlobalPrivacyShieldSetting
-            key={mock ? 'mock' : 'live'}
-            mock={mock}
             recording={recording}
             onSyncShield={onSyncShield}
             onEnableAllBlacklist={onEnableAllBlacklist}
           />
           <div className="my-2.5 border-t-[0.5px] border-sep" />
-          <div className="label-dim mb-1.5">{mock ? '演示排除设置' : '前台窗口排除设置'}</div>
+          <div className="label-dim mb-1.5">前台窗口排除设置</div>
           <div className="space-y-0.5">
             {BLACKLIST_APPS.map(app => (
               <SettingSwitch key={app} label={app} icon={ICON[app]} checked={blacklist[app]}
@@ -332,16 +310,14 @@ export function PrivacyShield({
               ))}
             </div>
           )}
-          {!mock && (
-            <p className="mt-2 text-[11px] leading-snug text-label2">
+          <p className="mt-2 text-[11px] leading-snug text-label2">
               下次录制按常见进程名或前台窗口标题匹配（含自定义规则）。启用任一规则后，整段录制关闭音频。
             </p>
-          )}
           <div className="my-2.5 border-t-[0.5px] border-sep" />
           {confirming ? (
             <div className="space-y-2">
               <p id={`${id}-confirmation`} className="break-words text-[12px] leading-snug text-coral">
-                {mock ? '从演示时间轴移除最近的 2 条记忆？' : `永久删除「${liveSessionId}」最近 5 分钟的记录和相关文件？`}
+                {`永久删除「${liveSessionId}」最近 5 分钟的记录和相关文件？`}
               </p>
               <div className="flex gap-2">
                 <button type="button" ref={cancel} onClick={cancelConfirmation} className="btn flex-1 justify-center">取消</button>
@@ -362,14 +338,14 @@ export function PrivacyShield({
             </div>
           ) : (
             <>
-              <button type="button" ref={forget} disabled={forgetBlocked} onClick={() => setTarget({ mock, sessionId: liveSessionId })} className="btn btn-tint-red w-full justify-center disabled:opacity-60">
+              <button type="button" ref={forget} disabled={forgetBlocked} onClick={() => setTarget(liveSessionId)} className="btn btn-tint-red w-full justify-center disabled:opacity-60">
                 {forgetBusy ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-                {forgetBusy ? '正在删除…' : mock ? '遗忘最近两条演示记忆' : '遗忘最近 5 分钟'}
+                {forgetBusy ? '正在删除…' : '遗忘最近 5 分钟'}
               </button>
-              {!forgetBusy && (recording || (!mock && (liveLoading || !liveSessionId))) && (
+              {!forgetBusy && (recording || (liveLoading || !liveSessionId)) && (
                 <p className="mt-2 text-[11px] leading-snug text-label2">
                   {recording
-                    ? (mock ? '停止演示录制后可删除。' : '录制与索引完成后可删除。')
+                    ? '录制与索引完成后可删除。'
                     : '会话加载成功后可删除。'}
                 </p>
               )}

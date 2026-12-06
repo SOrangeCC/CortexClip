@@ -7,11 +7,10 @@ import { shortTime } from '../lib/time'
 import { HIGH_SALIENCE } from '../lib/theme'
 import type { Notify } from './useToasts'
 
-export const RECORD_INTERVAL_MS = 4000
 export const LIVE_CAPTURE_INTERVAL_SECONDS = 0.75
 const STATUS_INTERVAL_MS = 1200
 const FLASH_MS = 2400
-const SESSION_KEY = 'cortexclip.live-session'
+const SESSION_KEY = 'cortexclip.selected-local-session'
 
 export const BLACKLIST_APPS = ['微信', 'QQ', '密码管理器', '银行网页'] as const
 export type BlacklistApp = (typeof BLACKLIST_APPS)[number]
@@ -30,21 +29,8 @@ const APP_BY_PRESET_KEY: Record<string, BlacklistApp> = {
   banking: '银行网页',
 }
 
-const MOCK_EXCLUSIONS: Record<BlacklistApp, boolean> = { 微信: true, QQ: true, 密码管理器: true, 银行网页: true }
 const LIVE_EXCLUSIONS: Record<BlacklistApp, boolean> = { 微信: false, QQ: false, 密码管理器: false, 银行网页: false }
-const MOCK_CUSTOM_APPS_KEY = 'cortexclip.mock.custom-apps'
 const isActive = (state: RecordState) => state === 'recording' || state === 'stopping' || state === 'indexing'
-
-function loadMockCustomApps(): string[] {
-  try {
-    const raw = localStorage.getItem(MOCK_CUSTOM_APPS_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())) : []
-  } catch {
-    return []
-  }
-}
 
 function exclusionsFor(blacklist: Record<BlacklistApp, boolean>, customApps: string[] = []): CaptureExclusions {
   const customProcesses: string[] = []
@@ -80,7 +66,7 @@ function newSessionId() {
   return 'capture-' + stamp + '-' + suffix
 }
 
-export function useEvents(notify: Notify, mock: boolean) {
+export function useEvents(notify: Notify) {
   const [raw, setRaw] = useState<MemoryEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -88,19 +74,17 @@ export function useEvents(notify: Notify, mock: boolean) {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [forgetPos, setForgetPos] = useState(0)
-  const [selectedId, setSelectedId] = useState<number | null>(2)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [flashId, setFlashId] = useState<number | null>(null)
   const [recordState, setRecordState] = useState<RecordState>('idle')
   const [recordBusy, setRecordBusy] = useState(false)
   const [forgetBusy, setForgetBusy] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [clockRunning, setClockRunning] = useState(false)
-  const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
   const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
-  const [mockCustomApps, setMockCustomApps] = useState<string[]>(loadMockCustomApps)
   const [liveCustomApps, setLiveCustomApps] = useState<string[]>([])
   const [enableAsr, setEnableAsr] = useState(false)
-  const [compact, setCompact] = useState(true)
+  const [compact, setCompact] = useState(false)
   const compactRef = useRef(compact)
   compactRef.current = compact
   const recordStateRef = useRef<RecordState>('idle')
@@ -109,11 +93,9 @@ export function useEvents(notify: Notify, mock: boolean) {
   const loadVersion = useRef(0)
   const flashTimer = useRef<number | undefined>(undefined)
   const rawRef = useRef<MemoryEvent[]>([])
-  const selection = useRef({ mock, sessionId })
-
-  selection.current = { mock, sessionId }
-  const current = useCallback((requested: string | null, requestedMock = false) =>
-    selection.current.mock === requestedMock && selection.current.sessionId === requested, [])
+  const selection = useRef<string | null>(null)
+  const current = useCallback((requested: string | null) => selection.current === requested, [])
+  const timelineRequest = useRef(0)
 
   const startClock = useCallback((startedAt: number) => {
     clock.current = { startedAt, stoppedAt: null }
@@ -136,12 +118,14 @@ export function useEvents(notify: Notify, mock: boolean) {
     setElapsed(0)
   }, [])
 
-  const updateState = useCallback((state: RecordState) => {
+  const updateState = useCallback((state: RecordState, startedAtMs?: number) => {
     recordStateRef.current = state
     setRecordState(state)
     if (state === 'recording') {
-      if (clock.current === null) startClock(performance.now())
-      else {
+      if (clock.current === null) {
+        const elapsedMs = startedAtMs === undefined ? 0 : Math.max(0, Date.now() - startedAtMs)
+        startClock(performance.now() - elapsedMs)
+      } else {
         clock.current.stoppedAt = null
         setClockRunning(true)
       }
@@ -154,8 +138,6 @@ export function useEvents(notify: Notify, mock: boolean) {
   const events = useMemo(() => applyForgetting(raw, hours), [raw, hours])
   const attention = useMemo(() => computeAttention(raw), [raw])
   const selected = useMemo(() => events.find((e) => e.event_id === selectedId) ?? null, [events, selectedId])
-  const blacklist = mock ? mockExclusions : liveExclusions
-  const customApps = mock ? mockCustomApps : liveCustomApps
 
   const syncShieldFromBackend = useCallback((shield: PrivacyShieldStatus) => {
     setLiveExclusions((prev) => {
@@ -171,9 +153,8 @@ export function useEvents(notify: Notify, mock: boolean) {
 
   const enableAllBlacklist = useCallback(() => {
     const allOn: Record<BlacklistApp, boolean> = { 微信: true, QQ: true, 密码管理器: true, 银行网页: true }
-    if (mock) setMockExclusions(allOn)
-    else setLiveExclusions(allOn)
-  }, [mock])
+    setLiveExclusions(allOn)
+  }, [])
 
   const flash = useCallback((id: number) => {
     setFlashId(id)
@@ -193,13 +174,14 @@ export function useEvents(notify: Notify, mock: boolean) {
     }
   }, [flash, notify])
 
-  const changeSession = useCallback((id: string | null, remember = true) => {
-    selection.current.sessionId = id
+  const changeSession = useCallback((id: string | null) => {
+    selection.current = id
+    timelineRequest.current++
     setSessionId(id)
-    if (remember) {
-      if (id) localStorage.setItem(SESSION_KEY, id)
-      else localStorage.removeItem(SESSION_KEY)
-    }
+    try {
+      if (id) sessionStorage.setItem(SESSION_KEY, id)
+      else sessionStorage.removeItem(SESSION_KEY)
+    } catch { /* Capture still works with browser storage disabled. */ }
     setSelectedId(null)
     showEvents([])
     setFlashId(null)
@@ -208,66 +190,58 @@ export function useEvents(notify: Notify, mock: boolean) {
     updateState('idle')
   }, [resetClock, showEvents, updateState])
 
+  const readTimeline = useCallback(async (id: string, liveTick = false) => {
+    const request = ++timelineRequest.current
+    const list = await api.timeline(id, compactRef.current)
+    if (request === timelineRequest.current && current(id)) showEvents(list, liveTick)
+  }, [current, showEvents])
+
   const reload = useCallback(async (preferred?: string | null) => {
     const version = ++loadVersion.current
     const latest = () => loadVersion.current === version
-    const requestedMock = selection.current.mock
-    const previous = selection.current.sessionId
     setLoading(true)
     setLoadError('')
     try {
-      if (requestedMock) {
-        showEvents(api.mockTimeline())
-        return
-      }
       const available = await api.sessions()
-      if (!latest() || !current(previous)) return
+      if (!latest()) return
       setSessions(available)
-      const saved = preferred === undefined ? previous ?? localStorage.getItem(SESSION_KEY) : preferred
-      const id = preferred === null ? null : saved ?? available[0]?.session_id ?? null
-      if (previous !== id) changeSession(id)
-      else if (id) localStorage.setItem(SESSION_KEY, id)
-      if (id) {
-        const listed = available.some((item) => item.session_id === id)
-        const status = await api.recordStatus(id).catch((error: unknown) => {
-          if (error instanceof ApiError && error.status === 404 && !listed) return null
-          throw error
-        })
-        if (!latest() || !current(id)) return
-        if (status) updateState(status.state)
-        else if (!listed) {
-          changeSession(available[0]?.session_id ?? null)
-          if (selection.current.sessionId) {
-            const fallback = selection.current.sessionId
-            const list = await api.timeline(fallback, compactRef.current)
-            if (latest() && current(fallback)) showEvents(list)
-          }
-          return
-        }
-        if (listed) {
-          const list = await api.timeline(id, compactRef.current)
-          if (latest() && current(id)) showEvents(list)
-        }
+      const active = available.find(item => item.record_state && isActive(item.record_state))
+      const wanted = preferred === undefined ? selection.current : preferred
+      const selected = available.find(item => item.session_id === wanted)
+      const session = selected ?? (preferred === null ? undefined : active)
+      const id = session?.session_id ?? null
+      if (!current(id)) changeSession(id)
+      if (!id) return
+      const status = await api.recordStatus(id)
+      if (!latest() || !current(id)) return
+      updateState(status.state, status.started_at_ms)
+      try {
+        await readTimeline(id)
+      } catch (error) {
+        // An active recorder can exist before its database has been created.
+        if (!(error instanceof ApiError && error.status === 404 && isActive(status.state))) throw error
       }
     } catch (error) {
-      if (latest() && selection.current.mock === requestedMock) setLoadError(apiErrorMessage(error))
+      if (latest()) setLoadError(apiErrorMessage(error))
     } finally {
-      if (latest() && selection.current.mock === requestedMock) setLoading(false)
+      if (latest()) setLoading(false)
     }
-  }, [changeSession, current, showEvents, updateState])
+  }, [changeSession, current, readTimeline, updateState])
 
   useEffect(() => {
-    const saved = localStorage.getItem(SESSION_KEY) ?? undefined
-    changeSession(null, false)
-    if (mock) setSelectedId(2)
-    void reload(mock ? null : saved)
-    return () => { loadVersion.current++ }
-  }, [mock, changeSession, reload])
+    let saved: string | undefined
+    try { saved = sessionStorage.getItem(SESSION_KEY) ?? undefined } catch {}
+    void reload(saved)
+    return () => {
+      loadVersion.current++
+      timelineRequest.current++
+    }
+  }, [reload])
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
   const selectSession = async (id: string | null) => {
-    if (mock || operation.current || isActive(recordStateRef.current)) return
+    if (operation.current || isActive(recordStateRef.current)) return
     if (id === sessionId) return
     changeSession(id)
     await reload(id)
@@ -279,14 +253,13 @@ export function useEvents(notify: Notify, mock: boolean) {
   }, [flash])
 
   const refreshFromHardware = useCallback(async (opts?: { bumpRevision?: boolean; focusEventId?: number }) => {
-    if (selection.current.mock || operation.current) return
-    const id = selection.current.sessionId
+    if (operation.current) return
+    const id = selection.current
     if (!id) return
     try {
-      const list = await api.timeline(id, compactRef.current)
+      await readTimeline(id)
       if (!current(id)) return
-      showEvents(list)
-      if (opts?.focusEventId !== undefined && list.some((item) => item.event_id === opts.focusEventId)) {
+      if (opts?.focusEventId !== undefined && rawRef.current.some((item) => item.event_id === opts.focusEventId)) {
         setSelectedId(opts.focusEventId)
         flash(opts.focusEventId)
       }
@@ -298,25 +271,25 @@ export function useEvents(notify: Notify, mock: boolean) {
         ])
         if (!current(id)) return
         if (available) setSessions(available)
-        if (status) updateState(status.state)
+        if (status) updateState(status.state, status.started_at_ms)
       }
     } catch {
       // Ignore transient errors during hardware-triggered background refresh.
     }
-  }, [current, flash, showEvents, updateState])
+  }, [current, flash, readTimeline, updateState])
 
   const toggleStar = async (id: number) => {
     const event = rawRef.current.find((item) => item.event_id === id)
     if (!event) return
     try {
-      const result = await api.star({ mock, sessionId }, id, !event.is_starred)
-      if (!current(sessionId, mock)) return
+      const result = await api.star({ sessionId }, id, !event.is_starred)
+      if (!current(sessionId)) return
       showEvents(rawRef.current.map((item) => item.event_id === id
         ? { ...item, is_starred: result.is_starred, memory_strength: result.memory_strength }
         : item))
       notify('success', result.is_starred ? '已加星标' : '已取消星标')
     } catch (error) {
-      if (current(sessionId, mock)) notify('error', apiErrorMessage(error))
+      if (current(sessionId)) notify('error', apiErrorMessage(error))
     }
   }
 
@@ -335,13 +308,7 @@ export function useEvents(notify: Notify, mock: boolean) {
   }, [clockRunning])
 
   useEffect(() => {
-    if (!mock || recordState !== 'recording') return
-    const timer = window.setInterval(() => showEvents(api.mockRecordTick(), true), RECORD_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [mock, recordState, showEvents])
-
-  useEffect(() => {
-    if (mock || !sessionId || !isActive(recordState)) return
+    if (!sessionId || !isActive(recordState)) return
     let cancelled = false
     let timer: number | undefined
     let failed = false
@@ -356,13 +323,13 @@ export function useEvents(notify: Notify, mock: boolean) {
         status = await api.recordStatus(sessionId)
         if (cancelled || !current(sessionId)) return
         try {
-          const list = await api.timeline(sessionId, compactRef.current)
-          if (!cancelled && current(sessionId) && !operation.current) showEvents(list, isActive(status.state))
+          await readTimeline(sessionId, isActive(status.state))
         } catch (error) {
           if (!(error instanceof ApiError && error.status === 404 && isActive(status.state))) throw error
         }
         if (cancelled || !current(sessionId) || operation.current) return
-        updateState(status.state)
+        setLoadError('')
+        updateState(status.state, status.started_at_ms)
         if (!isActive(status.state)) {
           if (status.state === 'stopped') {
             const warning = [...(status.capture?.warnings ?? []), ...(status.warnings ?? [])][0]
@@ -381,6 +348,7 @@ export function useEvents(notify: Notify, mock: boolean) {
           notify('error', status?.error ?? '当前录制不存在')
           return
         }
+        setLoadError(apiErrorMessage(error))
         if (!failed) notify('warn', '暂时无法同步录制状态，正在重试')
         failed = true
       }
@@ -392,23 +360,13 @@ export function useEvents(notify: Notify, mock: boolean) {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [current, mock, notify, recordState, sessionId, showEvents, updateState])
+  }, [current, notify, recordState, sessionId, readTimeline, updateState])
 
   const toggleRecording = async () => {
     const clickedAt = performance.now()
     if (operation.current || recordState === 'stopping' || recordState === 'indexing') return
     const stop = recordState === 'recording'
-    if (mock) {
-      if (stop) stopClock(clickedAt)
-      else {
-        startClock(clickedAt)
-        showEvents(api.mockRecordTick(Date.now()), true)
-      }
-      updateState(stop ? 'stopped' : 'recording')
-      notify('info', stop ? '已停止模拟录制' : '已开始模拟录制')
-      return
-    }
-    if (loading || loadError) return
+    if (loading || (loadError && !stop)) return
     operation.current = true
     setRecordBusy(true)
     const id = sessionId ?? newSessionId()
@@ -420,7 +378,8 @@ export function useEvents(notify: Notify, mock: boolean) {
         ? await api.stopRecord(id)
         : await api.startRecord(id, LIVE_CAPTURE_INTERVAL_SECONDS, exclusionsFor(liveExclusions, liveCustomApps), enableAsr)
       if (current(id)) {
-        updateState(status.state)
+        updateState(status.state, status.started_at_ms)
+        if (status.state === 'failed') notify('error', status.error ?? '本机采集失败')
         if (!stop && status.state === 'recording') notify('info', '本地录制已开始')
       }
     } catch (error) {
@@ -444,66 +403,35 @@ export function useEvents(notify: Notify, mock: boolean) {
 
   const toggleBlacklist = (app: BlacklistApp) => {
     if (operation.current || isActive(recordStateRef.current)) return
-    const currentVal = (mock ? mockExclusions : liveExclusions)[app]
-    const nextVal = !currentVal
-    const set = mock ? setMockExclusions : setLiveExclusions
-    set((previous) => ({ ...previous, [app]: nextVal }))
-    if (!mock) {
-      void api.updatePrivacyShield({ presets: { [PRESET_KEY_BY_APP[app]]: nextVal } }).then(syncShieldFromBackend).catch(() => {})
-    }
+    const enabled = !liveExclusions[app]
+    void api.updatePrivacyShield({ presets: { [PRESET_KEY_BY_APP[app]]: enabled } })
+      .then(syncShieldFromBackend).catch(error => notify('error', apiErrorMessage(error)))
   }
 
   const addCustomApp = useCallback(async (raw: string) => {
     if (operation.current || isActive(recordStateRef.current)) return
     const clean = raw.trim()
     if (!clean) return
-    if (mock) {
-      setMockCustomApps((prev) => {
-        if (prev.some((item) => item.toLowerCase() === clean.toLowerCase())) return prev
-        const next = [...prev, clean]
-        try { localStorage.setItem(MOCK_CUSTOM_APPS_KEY, JSON.stringify(next)) } catch {}
-        return next
-      })
-      return
-    }
     try {
       const shield = await api.addCustomPrivacyApp(clean)
       syncShieldFromBackend(shield)
     } catch (error) {
       notify('error', apiErrorMessage(error))
     }
-  }, [mock, notify, syncShieldFromBackend])
+  }, [notify, syncShieldFromBackend])
 
   const removeCustomApp = useCallback(async (app: string) => {
     if (operation.current || isActive(recordStateRef.current)) return
-    if (mock) {
-      setMockCustomApps((prev) => {
-        const next = prev.filter((item) => item.toLowerCase() !== app.toLowerCase())
-        try { localStorage.setItem(MOCK_CUSTOM_APPS_KEY, JSON.stringify(next)) } catch {}
-        return next
-      })
-      return
-    }
     try {
       const shield = await api.removeCustomPrivacyApp(app)
       syncShieldFromBackend(shield)
     } catch (error) {
       notify('error', apiErrorMessage(error))
     }
-  }, [mock, notify, syncShieldFromBackend])
+  }, [notify, syncShieldFromBackend])
 
   const forgetRecent = async () => {
     if (operation.current || isActive(recordStateRef.current)) return
-    if (mock) {
-      const list = rawRef.current
-      const count = Math.min(2, list.length)
-      if (!count) return notify('info', '时间轴为空')
-      const removed = api.mockForgetRecent(count)
-      showEvents(list.filter((event) => !removed.includes(event.event_id)))
-      setRevision((value) => value + 1)
-      notify('info', '已移除 ' + removed.length + ' 条模拟记忆')
-      return
-    }
     if (!sessionId) return
     operation.current = true
     setForgetBusy(true)
@@ -532,29 +460,57 @@ export function useEvents(notify: Notify, mock: boolean) {
   }
 
   useEffect(() => {
-    if (mock) return
     let cancelled = false
     void api.getPrivacyShield().then((shield) => {
       if (!cancelled) syncShieldFromBackend(shield)
     }).catch(() => {})
     return () => { cancelled = true }
-  }, [mock, syncShieldFromBackend])
+  }, [syncShieldFromBackend])
 
+  const lastCompact = useRef(compact)
   useEffect(() => {
-    if (mock || !sessionId || loading || operation.current) return
+    if (lastCompact.current === compact) return
+    lastCompact.current = compact
+    if (sessionId) void readTimeline(sessionId).catch(error => {
+      if (current(sessionId)) setLoadError(apiErrorMessage(error))
+    })
+  }, [compact, sessionId, readTimeline, current])
+
+  // Find recordings started in another tab, and recover when the local service comes back.
+  useEffect(() => {
+    if (loading || isActive(recordState)) return
     let cancelled = false
-    void api.timeline(sessionId, compact).then((list) => {
-      if (!cancelled && current(sessionId)) showEvents(list)
-    }).catch(() => {})
-    return () => { cancelled = true }
-  }, [compact, mock, sessionId, loading, current, showEvents])
+    let timer: number
+    const checkSessions = async () => {
+      try {
+        if (operation.current) return
+        const available = await api.sessions()
+        if (cancelled || operation.current || !current(sessionId)) return
+        const active = available.find(item => item.record_state && isActive(item.record_state))
+        const previous = sessions.find(item => item.session_id === sessionId)
+        const selected = available.find(item => item.session_id === sessionId)
+        if (loadError || (active && (!sessionId || active.session_id === sessionId)) ||
+            (sessionId && (!selected || selected.events !== previous?.events || selected.end_ms !== previous?.end_ms))) {
+          await reload(sessionId ?? active?.session_id)
+        } else {
+          setSessions(available)
+        }
+      } catch (error) {
+        if (!cancelled && current(sessionId)) setLoadError(apiErrorMessage(error))
+      } finally {
+        if (!cancelled) timer = window.setTimeout(checkSessions, 3500)
+      }
+    }
+    timer = window.setTimeout(checkSessions, 3500)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [current, loadError, loading, recordState, reload, sessionId, sessions])
 
   return {
     events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
-    elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist, toggleBlacklist,
-    customApps, addCustomApp, removeCustomApp, syncShieldFromBackend, enableAllBlacklist,
+    elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist: liveExclusions, toggleBlacklist,
+    customApps: liveCustomApps, addCustomApp, removeCustomApp, syncShieldFromBackend, enableAllBlacklist,
     forgetRecent, toggleStar, jumpTo, reload,
     refreshFromHardware, attention,
   }

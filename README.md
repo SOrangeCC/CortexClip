@@ -19,9 +19,9 @@ npm run dev        # http://127.0.0.1:5173
 npm run build
 ```
 
-- 在本地网页点「体验记忆终端」，再从顶栏切换 Mock / Live。Mock 使用模拟数据，Live 连接本机 `http://127.0.0.1:8000`。连接失败时会显示错误，可在会话栏重试。
-- Live 可选择已有录制或新建会话，执行真实录制启停、记忆包 ZIP 下载和最近五分钟删除。启用隐私盾的前台识别规则后，下次录制会停用音频。后端完成删除后页面才确认结果。
-- 展开「隐私盾」可开启「全局隐私模式（Gemma 4 12B 本地）」并管理预设软件（`微信` / `QQ` / `密码管理器` / `银行网页`）及「自定义不分析软件」。Live 模式下开启全局隐私模式会自动切换至本地 `llama-server`（Gemma 4 12B）、阻断云端接口并默认启用全部隐私盾预设；Mock 模式下对话召回也会优先尝试调用 `/api/recall/chat`，离线时自动回退本地演示数据。
+- 在 Windows 上运行 `start-collect.bat` 可启动本机采集服务并打开记忆终端。开发时也可以在启动后端后，从 Vite 首页点击「打开终端」。终端连接本机 `http://127.0.0.1:8000`。
+- 点击「开始录制」后，时间轴会随本机采集到的画面更新。可以在终端设置中选择已有录制，也可导出记忆包 ZIP 或删除最近五分钟。启用隐私盾的前台识别规则后，下次录制会停用音频。
+- 展开「隐私盾」可开启「全局隐私模式（Gemma 4 12B 本地）」并管理预设软件（`微信` / `QQ` / `密码管理器` / `银行网页`）及「自定义不分析软件」。开启全局隐私模式会自动切换至本地 `llama-server`（Gemma 4 12B）、阻断云端接口并默认启用全部隐私盾预设。
 - 全局隐私接口包括 `/api/privacy-mode`（完整控制本地 Gemma 4 12B 与云端阻断）、`/api/privacy-shield`（预设与自定义排除列表）以及兼容偏好接口 `/api/privacy/global-shield`（与全局隐私模式双向同步）。
 - 前端依赖的 6 个接口：
   - `GET  /api/sessions/{id}/timeline`
@@ -30,7 +30,7 @@ npm run build
   - `GET  /api/sessions/{id}/graph`
   - `POST /api/sessions/{id}/consolidate`
   - `GET  /api/sessions/{id}/proactive-hint?current_event_id={id}`
-- Mock 使用事件专属图形预览。Live 读取真实截图并显示缺失状态。
+- 切片详情读取本次采集的截图，并显示文件缺失状态。
 
 ## 后端
 

@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import type { MemoryEvent } from '../../types'
 import { useSize } from '../../lib/useSize'
-import { areaPath, smoothPath, type Pt } from '../../lib/wave'
+import { areaPath, smoothPath, waveTimeTicks, type Pt } from '../../lib/wave'
 import { pct, recordingTime, shortTime, timeToSec } from '../../lib/time'
 import { C, KIND_LABEL, clamp, eventColor } from '../../lib/theme'
 
 interface Props {
   events: MemoryEvent[]
+  emptyMessage?: string
   selectedId: number | null
   flashId: number | null
   onSelect: (id: number) => void
@@ -35,37 +36,32 @@ export function WaveLegend() {
   )
 }
 
-export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
+export function WaveTimeline({ events, emptyMessage = '暂无记忆切片', selectedId, flashId, onSelect }: Props) {
   const [ref, { w, h }] = useSize<HTMLDivElement>()
   const [hoverId, setHoverId] = useState<number | null>(null)
-  const sorted = useMemo(() => [...events].sort((a, b) => {
-    if (a.recorded_at !== undefined && b.recorded_at !== undefined) return a.recorded_at - b.recorded_at
-    if (a.recorded_at !== undefined) return 1
-    if (b.recorded_at !== undefined) return -1
-    return timeToSec(a.time) - timeToSec(b.time)
-  }), [events])
+  const sorted = useMemo(() => {
+    // Older records can supply just the local clock time.
+    const dated = events.find(event => event.recorded_at !== undefined)
+    const midnight = dated?.recorded_at === undefined ? 0 : new Date(dated.recorded_at).setHours(0, 0, 0, 0)
+    return events.map(event => ({
+      event,
+      timestamp: event.recorded_at ?? midnight + timeToSec(event.time) * 1000,
+    })).sort((a, b) => a.timestamp - b.timestamp)
+  }, [events])
   const left = w < 480 ? 48 : 52
   const right = Math.max(left + 28, w - 11)
   const start = left + 10
   const end = right - 10
   const span = Math.max(1, end - start)
-  const firstCapture = sorted.find((event) => event.recorded_at !== undefined)?.recorded_at
-  const lastSampleTime = sorted.reduce((last, event) => (
-    event.recorded_at === undefined ? Math.max(last, timeToSec(event.time)) : last
-  ), 0)
-  const eventTime = (event: MemoryEvent) =>
-    event.recorded_at !== undefined && firstCapture !== undefined
-      ? (lastSampleTime ? lastSampleTime + 95 : 0) + (event.recorded_at - firstCapture) / 1000
-      : timeToSec(event.time)
-  const firstTime = sorted.length ? eventTime(sorted[0]) : 0
-  const timeRange = sorted.length ? eventTime(sorted[sorted.length - 1]) - firstTime : 0
+  const firstTime = sorted[0]?.timestamp ?? 0
+  const timeRange = sorted.length ? sorted[sorted.length - 1].timestamp - firstTime : 0
   const axisY = Math.max(72, h - 23)
   const peakBase = axisY * 0.46
   const peakHeight = Math.max(12, peakBase - 11)
   const salienceY = axisY * 0.66
   const speechY = axisY * 0.96
-  const xs = sorted.map((e) => (timeRange ? start + ((eventTime(e) - firstTime) / timeRange) * span : (start + end) / 2))
-  const anchors = sorted.map((event, i) => {
+  const xs = sorted.map(({ timestamp }) => timeRange ? start + ((timestamp - firstTime) / timeRange) * span : (start + end) / 2)
+  const anchors = sorted.map(({ event }, i) => {
     const x = xs[i]
     const begin = i ? (xs[i - 1] + x) / 2 : left
     const finish = i + 1 < xs.length ? (x + xs[i + 1]) / 2 : right
@@ -106,7 +102,13 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
     if (salienceBars.length % 2 === 1) speechBars.push(`M${x.toFixed(1)} ${speechY.toFixed(1)}v-${(0.6 + speech * axisY * 0.2).toFixed(1)}`)
   }
   const hover = anchors.find((a) => a.event.event_id === hoverId)
-  const tickStep = Math.max(1, Math.ceil((sorted.length * 45) / span))
+  const showSeconds = timeRange < 10 * 60 * 1000
+  const spansDays = sorted.length > 1 && new Date(firstTime).toDateString() !== new Date(firstTime + timeRange).toDateString()
+  const ticks = waveTimeTicks(anchors.map(({ x, event }) => {
+    let label = showSeconds ? event.time : shortTime(event.time)
+    if (spansDays && event.recorded_at !== undefined) label = recordingTime(event).slice(5, 11) + label
+    return { x, label }
+  }), w)
 
   return (
     <div ref={ref} className="relative h-full w-full select-none">
@@ -128,7 +130,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
           <path d={smoothPath(hills)} fill="none" stroke={C.cyan} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           <path d={salienceBars.join('')} fill="none" stroke={C.slate} strokeOpacity="0.75" strokeWidth={step * 0.59} strokeLinecap="round" />
           <path d={speechBars.join('')} fill="none" stroke={C.blue} strokeOpacity="0.7" strokeWidth={step * 1.35} />
-          {anchors.map(({ event, x, y, begin, finish }, i) => {
+          {anchors.map(({ event, x, y, begin, finish }) => {
             const color = eventColor(event)
             const marked = event.event_id === selectedId || event.event_id === flashId
             const active = marked || event.event_id === hoverId
@@ -158,15 +160,15 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
                 {marked && <circle cx={x} cy={y} r="8" fill="none" stroke={color} strokeOpacity="0.7" strokeWidth="1.2" className={event.event_id === flashId ? 'pulse-ring' : ''} />}
                 <circle cx={x} cy={y} r={peak ? 5 : 3.5} style={{ fill: peak ? color : 'var(--pop)' }} stroke={peak ? '#fff' : color} strokeWidth={peak ? 1.5 : 1.8} />
                 {event.is_starred && <Star x={x - 5.5} y={y - 19} size={11} color={C.violet} />}
-                <line x1={x} x2={x} y1={axisY} y2={axisY + 4} stroke={C.edge} strokeOpacity="0.25" />
-                {i % tickStep === 0 && (
-                  <text x={x} y={axisY + 17} textAnchor="middle" className="cc-wave-tick" style={{ fill: active ? 'rgb(var(--label))' : 'rgb(var(--label) / 0.6)' }}>
-                    {shortTime(event.time)}
-                  </text>
-                )}
               </g>
             )
           })}
+          {ticks.map(({ x, textX, label }) => (
+            <g key={x} pointerEvents="none">
+              <line x1={x} x2={x} y1={axisY} y2={axisY + 4} stroke={C.edge} strokeOpacity="0.25" />
+              <text x={textX} y={axisY + 17} textAnchor="middle" className="cc-wave-tick" style={{ fill: 'rgb(var(--label) / 0.6)' }}>{label}</text>
+            </g>
+          ))}
         </svg>
       )}
       {hover && (
@@ -189,7 +191,7 @@ export function WaveTimeline({ events, selectedId, flashId, onSelect }: Props) {
         </div>
       )}
       {sorted.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-label2">时间轴为空，点击「开始录制」添加记忆</div>
+        <div className="absolute inset-0 flex items-center justify-center text-[12px] text-label2">{emptyMessage}</div>
       )}
     </div>
   )

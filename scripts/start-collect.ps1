@@ -110,7 +110,7 @@ try {
 $ServerUrl = "http://127.0.0.1:8000"
 $TerminalUrl = "$ServerUrl/terminal"
 Write-Host "[CortexClip] Starting backend server at $ServerUrl ..." -ForegroundColor Green
-Write-Host "[CortexClip] Console URL: $TerminalUrl (switch top-right toggle to Live to start recording)" -ForegroundColor Cyan
+Write-Host "[CortexClip] Console URL: $TerminalUrl (choose Start recording to capture this desktop)" -ForegroundColor Cyan
 Write-Host "[CortexClip] Press Ctrl+C to stop." -ForegroundColor DarkGray
 
 Start-Job -ScriptBlock {

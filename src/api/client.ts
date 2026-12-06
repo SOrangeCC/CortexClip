@@ -15,7 +15,6 @@ import type {
   StarResult,
 } from '../types'
 import { localClock, timeToSec } from '../lib/time'
-import { mockBackend } from './mockBackend'
 
 export const apiConfig = { BASE_URL: 'http://127.0.0.1:8000' }
 
@@ -36,7 +35,6 @@ export function apiErrorMessage(error: unknown): string {
 
 const sessionRoute = (id: string) => '/api/sessions/' + encodeURIComponent(id)
 const globalShieldRoute = '/api/privacy/global-shield'
-const mockShieldKey = 'cortexclip.mock.global-privacy-shield'
 
 export interface GlobalPrivacyShieldState {
   enabled: boolean
@@ -110,10 +108,9 @@ function post(body: unknown): RequestInit {
   return { method: 'POST', body: JSON.stringify(body) }
 }
 
-export type MemoryContext = { mock: boolean; sessionId: string | null; compact?: boolean; offlineDemo?: boolean }
+export type MemoryContext = { sessionId: string | null; compact?: boolean }
 
-function query<T>(context: MemoryContext, live: (sessionId: string) => Promise<T>, mock: () => T): Promise<T> {
-  if (context.mock) return Promise.resolve(mock())
+function query<T>(context: MemoryContext, live: (sessionId: string) => Promise<T>): Promise<T> {
   if (!context.sessionId) return Promise.reject(new ApiError(404, '请先选择或录制一个会话'))
   return live(context.sessionId)
 }
@@ -154,17 +151,7 @@ const fetchTimeline = async (sessionId: string, compact = false): Promise<Memory
 }
 
 export const api = {
-  async getGlobalPrivacyShield(mock = false): Promise<GlobalPrivacyShieldState> {
-    if (mock) return { enabled: localStorage.getItem(mockShieldKey) === 'true' }
-    return http<GlobalPrivacyShieldState>(globalShieldRoute)
-  },
-  async setGlobalPrivacyShield(enabled: boolean, mock = false): Promise<GlobalPrivacyShieldState> {
-    if (mock) {
-      localStorage.setItem(mockShieldKey, String(enabled))
-      return { enabled }
-    }
-    return http<GlobalPrivacyShieldState>(globalShieldRoute, post({ enabled }))
-  },
+  getGlobalPrivacyShield: () => http<GlobalPrivacyShieldState>(globalShieldRoute),
   getPrivacyMode: () => http<PrivacyModeStatus>('/api/privacy-mode'),
   setPrivacyMode: (
     enabled: boolean,
@@ -190,38 +177,20 @@ export const api = {
 
   sessions: () => http<CaptureSession[]>('/api/sessions'),
   timeline: fetchTimeline,
-  mockTimeline: () => mockBackend.timeline(),
-  mockRecordTick: (recordedAt?: number) => mockBackend.appendLive(recordedAt),
-  mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
-
-  recall: async (context: MemoryContext, text: string): Promise<RecallResult> => {
-    if (context.mock && context.offlineDemo) return mockBackend.recall(text)
-    if (!context.mock) {
-      if (!context.sessionId) return Promise.reject(new ApiError(404, '请先选择或录制一个会话'))
-      return sessionHttp<RecallResult>(context.sessionId, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000)
-    }
-    try {
-      return await http<RecallResult>('/api/recall/chat', post({ query: text, events: mockBackend.timeline() }), undefined, 20000)
-    } catch {
-      return mockBackend.recall(text)
-    }
-  },
+  recall: (context: MemoryContext, text: string) => query(
+    context, id => sessionHttp<RecallResult>(id, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000),
+  ),
   star: (context: MemoryContext, eventId: number, starred: boolean) => query(
-    context,
-    id => sessionHttp<StarResult>(id, '/events/' + eventId + '/star', post({ starred })),
-    () => mockBackend.star(eventId, starred),
+    context, id => sessionHttp<StarResult>(id, '/events/' + eventId + '/star', post({ starred })),
   ),
   consolidate: (context: MemoryContext) => query(
-    context, id => sessionHttp<ConsolidateResult>(id, '/consolidate', post({})), () => mockBackend.consolidate(),
+    context, id => sessionHttp<ConsolidateResult>(id, '/consolidate', post({})),
   ),
   graph: (context: MemoryContext) => query(
-    context,
-    id => sessionHttp<GraphData>(id, context.compact ? '/graph?compact=1' : '/graph'),
-    () => mockBackend.graph(),
+    context, id => sessionHttp<GraphData>(id, context.compact ? '/graph?compact=1' : '/graph'),
   ),
   hint: (context: MemoryContext, eventId: number) => query(
     context, id => sessionHttp<ProactiveHint>(id, '/proactive-hint?current_event_id=' + eventId),
-    () => mockBackend.hint(eventId),
   ),
 
   startRecord: (sessionId: string, interval: number, exclusions: CaptureExclusions, enableAsr = false) =>

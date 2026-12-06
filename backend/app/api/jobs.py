@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from pathlib import Path
 from threading import Event, RLock, Thread
 
@@ -74,7 +75,8 @@ class Jobs:
                                     "exclude_window_titles": merged_titles,
                                     "enable_asr": enable_asr},
                             name=f"capture:{session_id}", daemon=True)
-            self.recordings[session_id] = dict(state="recording", enable_asr=enable_asr, stop=stop, thread=thread)
+            self.recordings[session_id] = dict(state="recording", started_at_ms=time.time_ns() // 1_000_000,
+                                               enable_asr=enable_asr, stop=stop, thread=thread)
             self.exports.pop(session_id, None)
             self.capture_id = session_id
             thread.start()
@@ -109,14 +111,16 @@ class Jobs:
                     self.capture_id = None
                 self.recordings[session_id].update(state="failed", error=str(exc))
 
-    def _index(self, session_id: str, *, enable_asr: bool = False) -> tuple[dict | None, list[str], dict]:
+    def _index(self, session_id: str, *, enable_asr: bool = False) -> tuple[dict | None, list[str], dict | None]:
         warnings = []
         asr = None
         if enable_asr:
             asr_name = configured_capture_asr_backend()
             if asr_name is None and (is_global_privacy_enabled() or configured_vlm_backend() == "openai"):
                 asr_name = "gemini"
-            if asr_name:
+            if asr_name and asr_name.lower() == "fake":
+                warnings.append("录制会话已跳过测试转写引擎。")
+            elif asr_name:
                 try:
                     backend = create_capture_asr_backend(asr_name, self.root, session_id, ffmpeg=self.ffmpeg)
                     asr = run_asr_for_capture(self.root, session_id, backend, ffprobe=self.ffprobe).to_dict()
@@ -126,12 +130,17 @@ class Jobs:
             else:
                 warnings.append("ASR enabled in UI, but no ASR backend is configured. Set CORTEX_ASR_BACKEND or CORTEX_VLM_BACKEND=openai.")
         vlm_name = configured_vlm_backend()
+        if not vlm_name:
+            return asr, warnings, None
         try:
-            backend = create_vlm_backend(backend=vlm_name, mock=vlm_name is None)
+            backend = create_vlm_backend(backend=vlm_name, mock=False)
+            if backend.name == "mock":
+                warnings.append("录制会话已跳过测试视觉模型。切片显示实际窗口标题。")
+                return asr, warnings, None
             indexed = index_session(self.root, session_id, backend)
         except VLMUnavailable as exc:
             warnings.append(str(exc))
-            indexed = index_session(self.root, session_id, create_vlm_backend(mock=True))
+            return asr, warnings, None
         warnings.extend(indexed.warnings + indexed.errors)
         return asr, warnings, indexed.to_dict()
 

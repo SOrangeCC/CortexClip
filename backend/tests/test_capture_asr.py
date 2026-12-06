@@ -10,6 +10,16 @@ from app.vlm.indexer import index_session, read_episodic_index
 from app.vlm.local_vlm import MockVLMBackend
 
 
+class FixtureTranscriber(FakeASRBackend):
+    """Stand-in for a configured transcriber in read-side API tests."""
+    name = "fixture-asr"
+
+
+class FixtureVision(MockVLMBackend):
+    """Stand-in for an indexed vision provider in read-side API tests."""
+    name = "fixture-vision"
+
+
 def _write_wav(path):
     with wave.open(str(path), "wb") as wav:
         wav.setparams((1, 2, 16_000, 0, "NONE", "not compressed"))
@@ -223,9 +233,8 @@ def test_jobs_index_asr_is_optional_and_off_by_default(tmp_path, monkeypatch):
     job_runner = Jobs(tmp_path)
     asr_off, warnings_off, indexed_off = job_runner._index("opt-asr")
     assert asr_off is None
-    assert warnings_off == []
-    assert indexed_off["indexed"] == 1
-    assert indexed_off["asr_segments_used"] == 0
+    assert warnings_off
+    assert indexed_off is None
 
     called_backends = []
     session_on = tmp_path / "sessions" / "opt-asr-on"
@@ -250,13 +259,11 @@ def test_jobs_index_asr_is_optional_and_off_by_default(tmp_path, monkeypatch):
     monkeypatch.setenv("CORTEX_VLM_API_KEY", "test-fake-key")
 
     from app.api import jobs as jobs_mod
-    from app.vlm.local_vlm import MockVLMBackend
-
-    monkeypatch.setattr(jobs_mod, "create_vlm_backend", lambda **_kw: MockVLMBackend())
+    monkeypatch.setattr(jobs_mod, "create_vlm_backend", lambda **_kw: FixtureVision())
 
     def fake_create_asr(name, root, session_id, **kwargs):
         called_backends.append(name)
-        return FakeASRBackend()
+        return FixtureTranscriber()
 
     monkeypatch.setattr(jobs_mod, "create_capture_asr_backend", fake_create_asr)
     asr_on, warnings_on, indexed_on = job_runner._index("opt-asr-on", enable_asr=True)

@@ -47,7 +47,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
   const svgRef = useRef<SVGSVGElement>(null)
   const [graph, setGraph] = useState<GraphData>({ nodes: [], edges: [] })
   const [graphError, setGraphError] = useState('')
-  const [graphLoading, setGraphLoading] = useState(context.mock || Boolean(context.sessionId))
+  const [graphLoading, setGraphLoading] = useState(Boolean(context.sessionId))
   const [graphAttempt, setGraphAttempt] = useState(0)
   const [view, setView] = useState<View>(INITIAL)
   const [angle, setAngle] = useState(0)
@@ -75,13 +75,13 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
   const activeEdge = activeEdgeKey ? edgesByKey.get(activeEdgeKey) : undefined
   const relation = useMemo(() => {
     if (!activeEdge) return null
-    const explanation = describeGraphRelation(activeEdge, events, context.mock)
+    const explanation = describeGraphRelation(activeEdge, events)
     return explanation && { edge: activeEdge, explanation }
-  }, [activeEdge, events, context.mock])
+  }, [activeEdge, events])
   useEffect(() => {
     if (activeEdgeKey && !relation) setActiveEdgeKey(null)
   }, [activeEdgeKey, relation])
-  const route = useMemo(() => buildReplayPath(events, graph, selectedId, context.mock), [events, graph, selectedId, context.mock])
+  const route = useMemo(() => buildReplayPath(events, graph, selectedId), [events, graph, selectedId])
   const showStation = useCallback((id: number) => {
     setCategory(null)
     onSelect(id)
@@ -114,7 +114,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
     line?.focus({ preventScroll: true })
   }
   const replayAction = route.length >= 2 ? startReplay : undefined
-  const replayLabel = context.mock ? '回放这条排查过程' : '回放这条记忆路径'
+  const replayLabel = '回放这条记忆路径'
   const { nodes, drag, release, wake } = useForceLayout(graph.nodes, graph.edges, !expanded)
   const { interrupt } = useAtlasMotion(autoRotate && !expanded && !relation && !edgeHint && selectedId === null && hoverId === null && Boolean(w && h), dt => {
     if (!gesture.current) setAngle(previous => (previous + dt * .060) % (Math.PI * 2))
@@ -135,7 +135,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
   })
 
   useEffect(() => {
-    if (!context.mock && !context.sessionId) return
+    if (!context.sessionId) return
     let alive = true
     setGraphLoading(true)
     setGraphError('')
@@ -438,7 +438,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
           b={{ x: offsetX + relationB.x * chartScale, y: offsetY + relationB.y * chartScale }}
           onJump={onJump} onClose={closeRelation} />}
         {!expanded && selected && anchor && <AnchoredGraphCard event={selected} anchor={anchor} width={w} height={h}
-          mock={context.mock} playback={playback} onReplay={replayAction} replayLabel={replayLabel}
+          playback={playback} onReplay={replayAction} replayLabel={replayLabel}
           onJump={onJump} onClose={() => { setHoverId(null); selectStar(null) }} />}
       </div>
         <footer className="cc-sky-footer">
@@ -456,7 +456,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
       {expanded && <OrbitAtlas graph={graph} layout={nodes} events={events} selectedId={selectedId} onSelect={selectStar}
         relation={relation} onRelation={selectRelation} onCloseRelation={closeRelation}
         groups={groups} group={group} onGroup={setCategory} initialZoom={view.k} onZoomChange={recordOrbitZoom}
-        mock={context.mock} playback={playback} onReplay={replayAction} replayLabel={replayLabel} onCameraInput={pauseReplay}
+        playback={playback} onReplay={replayAction} replayLabel={replayLabel} onCameraInput={pauseReplay}
         autoRotate={autoRotate} onToggleRotation={toggleRotation}
         onClose={toggleFullscreen} onJump={id => { toggleFullscreen(); onJump(id) }} />}
     </div>

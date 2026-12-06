@@ -7,7 +7,6 @@ import './replay-card.css'
 
 interface Props {
   playback: MemoryReplay
-  mock: boolean
   onJump: (id: number) => void
 }
 
@@ -25,7 +24,7 @@ function timelineOffsets(steps: MemoryReplay['steps']) {
   return times.map((time, i) => elapsed ? time / elapsed : i / Math.max(1, times.length - 1))
 }
 
-export function ReplayCard({ playback, mock, onJump }: Props) {
+export function ReplayCard({ playback, onJump }: Props) {
   const detailsId = useId()
   const { steps, index, playing, details, finished, togglePlay, seek, toggleDetails, stop } = playback
   const { event, label } = steps[index]
@@ -60,7 +59,7 @@ export function ReplayCard({ playback, mock, onJump }: Props) {
                 跳转到时间轴<ArrowRight size={12} aria-hidden="true" />
               </button>
             </div>
-          ) : <FramePreview key={event.event_id} event={event} mock={mock} className="cc-replay-frame" />}
+          ) : <FramePreview key={event.event_id} event={event} className="cc-replay-frame" />}
         </div>
 
         <footer className="cc-replay-footer">

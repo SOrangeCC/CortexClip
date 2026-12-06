@@ -14,12 +14,11 @@ interface Placement {
 
 interface Props extends GraphCardProps, Placement {
   playback?: MemoryReplay | null
-  mock: boolean
 }
 
-export function AnchoredGraphCard({ anchor, width, height, topInset, playback, mock, ...card }: Props) {
+export function AnchoredGraphCard({ anchor, width, height, topInset, playback, ...card }: Props) {
   return <GraphCallout anchor={anchor} width={width} height={height} topInset={topInset} wide={!!playback}>
-    {playback ? <ReplayCard playback={playback} mock={mock} onJump={card.onJump} /> : <GraphCard {...card} />}
+    {playback ? <ReplayCard playback={playback} onJump={card.onJump} /> : <GraphCard {...card} />}
   </GraphCallout>
 }
 

@@ -1,11 +1,4 @@
-export type AppKey =
-  | 'PDF阅读器'
-  | 'VS Code'
-  | 'Edge'
-  | 'Bilibili'
-  | '终端'
-  | '桌面'
-  | '音乐'
+export type AppKey = string
 
 export type EventKind =
   | 'paper'
@@ -121,6 +114,7 @@ export interface ProactiveHint {
 }
 
 export interface CaptureSession {
+  record_state?: RecordState
   session_id: string
   events: number
   start_ms: number | null
@@ -130,6 +124,7 @@ export interface CaptureSession {
 export type RecordState = 'idle' | 'recording' | 'stopping' | 'indexing' | 'stopped' | 'failed'
 
 export interface RecordStatus {
+  started_at_ms?: number
   session_id: string
   state: RecordState
   capture?: { elapsed_seconds: number; audio: boolean; warnings: string[] }

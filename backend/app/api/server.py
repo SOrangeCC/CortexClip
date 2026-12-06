@@ -398,12 +398,27 @@ def create_app(root: Path | None = None) -> FastAPI:
         return body
 
     @app.get("/api/sessions")
-    def list_sessions():
-        return sessions.available()
+    def list_sessions(response: Response):
+        response.headers["Cache-Control"] = "no-store"
+        with jobs.lock:
+            available = {row["session_id"]: row for row in sessions.available()}
+            for session_id, job in jobs.recordings.items():
+                if session_id not in available and job["state"] in ACTIVE_RECORDING:
+                    available[session_id] = dict(session_id=session_id, events=0, start_ms=None, end_ms=None)
+            for session_id, row in available.items():
+                row["record_state"] = jobs.record_status(session_id)["state"]
+        return list(available.values())
 
     @app.get(prefix + "/timeline")
     def timeline(session_id: str, request: Request, response: Response, compact: bool = Query(default=False)):
-        reader = session(session_id, response)
+        try:
+            reader = session(session_id, response)
+        except HTTPException as exc:
+            if exc.status_code != 404 or jobs.record_status(session_id)["state"] not in ACTIVE_RECORDING:
+                raise
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["X-Cortex-Session"] = quote(session_id, safe="")
+            return []
         if getattr(request.state, "showcase", False):
             origin = showcase_public_origin or str(request.base_url).rstrip("/")
             events = reader.timeline(origin, player_offsets=True)

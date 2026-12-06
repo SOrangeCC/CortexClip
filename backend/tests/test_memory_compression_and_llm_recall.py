@@ -94,6 +94,8 @@ def test_adaptive_sampler_captures_window_switch_and_throttles_same_window(tmp_p
     assert keyframes[1].window.process_name == "msedge.exe"
     # Window switch happened at t=0.50 during the wait loop before the 0.75s tick!
     assert keyframes[1].timestamp_ms == int(round((1_796_440_000.0 + 0.50) * 1000.0))
+    # An early sample on a switch must leave the regular 0.75 s deadline intact.
+    assert any(s.timestamp_ms == int(round((1_796_440_000.0 + 0.75) * 1000.0)) for s in samples)
     assert keyframes[2].window.process_name == "msedge.exe"
     assert keyframes[2].timestamp_ms >= int(round((1_796_440_000.0 + 2.00) * 1000.0))
 

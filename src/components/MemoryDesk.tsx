@@ -2,21 +2,20 @@
  * MIT License, Copyright (c) bhaveshxrawat (Bhavesh Rawat)
  * From Uiverse.io by adamgiebl - https://uiverse.io/adamgiebl/new-lionfish-4
  * MIT License, Copyright (c) adamgiebl (Adam Giebl) */
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, ChartNoAxesColumnIncreasing, ChevronRight, MessageCircle, Moon, Orbit, Star } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, ChartNoAxesColumnIncreasing, ChevronRight, MessageCircle, Moon, Orbit, Star } from 'lucide-react'
 import type { MemoryEvent } from '../types'
-import { KIND_LABEL } from '../lib/theme'
 import { recordingTime, shortTime } from '../lib/time'
 import { WorkspaceSkeleton } from './WorkspaceSkeleton'
 import { DeskTerrain } from './DeskTerrain'
 import './desk-feature-cards.css'
 
-export type DeskPanel = 'detail' | 'recall' | 'attention' | 'settings' | 'demo' | null
+export type DeskPanel = 'detail' | 'recall' | 'attention' | 'settings' | null
 
-export function EventList({ events, mock, onOpen }: { events: MemoryEvent[]; mock: boolean; onOpen: (id: number) => void }) {
+export function EventList({ events, onOpen }: { events: MemoryEvent[]; onOpen: (id: number) => void }) {
   return <ul className="studio-event-list">{events.map(event => <li key={event.event_id}>
     <button onClick={() => onOpen(event.event_id)}>
       <time title={recordingTime(event)}>{event.time}</time>
-      <span className="studio-event-name">{mock ? KIND_LABEL[event.kind] : event.window_title || event.app}</span>
+      <span className="studio-event-name">{event.window_title || event.app}</span>
       <span className="studio-event-app">{event.app}</span>
       {event.is_starred ? <Star size={15} className="studio-starred" aria-label="已星标" /> : <ChevronRight size={16} />}
     </button>
@@ -24,7 +23,7 @@ export function EventList({ events, mock, onOpen }: { events: MemoryEvent[]; moc
 }
 
 interface Props {
-  events: MemoryEvent[]; loading: boolean; mock: boolean; sleepDisabled: boolean
+  events: MemoryEvent[]; loading: boolean; emptyMessage: string; sleepDisabled: boolean
   onTimeline: () => void; onGraph: () => void; onPanel: (panel: DeskPanel) => void
   onConsolidate: () => void; onOpenEvent: (id: number) => void
 }
@@ -60,18 +59,17 @@ function OrbitArt() {
   </svg>
 }
 
-export function MemoryDesk({ events, loading, mock, sleepDisabled, onTimeline, onGraph, onPanel, onConsolidate, onOpenEvent }: Props) {
+export function MemoryDesk({ events, loading, emptyMessage, sleepDisabled, onTimeline, onGraph, onPanel, onConsolidate, onOpenEvent }: Props) {
   const first = events[0], last = events[events.length - 1]
   const tools = [
     { label: '记忆召回', description: '用一句话找回片段', icon: MessageCircle, action: () => onPanel('recall'), tone: 'iris' },
-    { label: '注意力偏好', description: '查看关注的主题', icon: ChartNoAxesColumnIncreasing, action: () => onPanel('attention'), tone: 'sage' },
+    { label: '注意力偏好', description: '查看各应用的切片占比', icon: ChartNoAxesColumnIncreasing, action: () => onPanel('attention'), tone: 'sage' },
     { label: '睡眠巩固', description: '整理本次记忆与待办', icon: Moon, action: onConsolidate, tone: 'amber', disabled: sleepDisabled },
   ]
   return <main className="studio-page studio-home">
     <div className="studio-page-head"><div><h1>记忆工作台</h1>
-      {loading ? <WorkspaceSkeleton label="正在读取会话" /> : <p>{mock ? '演示会话' : '本地会话'} <span>·</span> {events.length} 条记忆
+      {loading ? <WorkspaceSkeleton label="正在读取会话" /> : <p>本地会话 <span>·</span> {events.length} 条记忆
         {first && last && <> <span>·</span> {shortTime(first.time)} – {shortTime(last.time)}</>}</p>}</div>
-      {mock && <button className="studio-subtle" onClick={() => onPanel('demo')}><BookOpen size={16} />案例导览</button>}
     </div>
     <div className="studio-feature-grid">
       <button className="studio-feature feature-time cc-desk-rotating-card" onClick={onTimeline}>
@@ -90,8 +88,8 @@ export function MemoryDesk({ events, loading, mock, sleepDisabled, onTimeline, o
     <div className="studio-lower-grid">
       <section><div className="studio-section-head"><h2>最近记忆</h2><button className="studio-link" onClick={onTimeline}>查看全部 <ArrowRight size={15}/></button></div>
         <div className="studio-list-surface">{loading ? <WorkspaceSkeleton /> : events.length
-          ? <EventList events={events.slice(-3).reverse()} mock={mock} onOpen={onOpenEvent} />
-          : <p className="studio-empty">会话中还没有记忆片段。</p>}</div>
+          ? <EventList events={events.slice(-3).reverse()} onOpen={onOpenEvent} />
+          : <p className="studio-empty">{emptyMessage}</p>}</div>
       </section>
       <section><div className="studio-section-head"><h2>记忆工具</h2></div>
         <div className="studio-tool-list">{tools.map(({ label, icon: Icon, description, action, tone, disabled }) =>

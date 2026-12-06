@@ -30,16 +30,14 @@ const getCtor = (): RecognitionCtor | null => {
 
 export const speechSupported = (): boolean => getCtor() !== null
 
-export const DEMO_PHRASES = [
-  '刚才红色报错前，我在看哪个网页？',
-  '之前查的显存不足参数怎么改的？',
-  '帮我找回刚才 B 站视频里提到的优化结论',
-]
-
 // 优先使用浏览器 Web Speech API（zh-CN）
 export function startVoice(h: VoiceHandlers): VoiceSession {
   const Ctor = getCtor()
-  if (!Ctor) return simulateVoice(h)
+  if (!Ctor) {
+    h.onError('当前浏览器不支持语音识别，请输入文字。')
+    h.onEnd()
+    return { stop() {} }
+  }
   const rec = new Ctor()
   rec.lang = 'zh-CN'
   rec.interimResults = true
@@ -54,40 +52,15 @@ export function startVoice(h: VoiceHandlers): VoiceSession {
     h.onText(text, final)
   }
   rec.onerror = (ev) => {
-    h.onError(ev.error === 'not-allowed' ? '麦克风权限被拒绝，已切换为演示语音输入' : `语音识别出错：${ev.error}`)
+    h.onError(ev.error === 'not-allowed' ? '麦克风权限被拒绝，请输入文字。' : `语音识别出错：${ev.error}`)
   }
   rec.onend = () => h.onEnd()
   try {
     rec.start()
   } catch {
-    return simulateVoice(h)
+    h.onError('无法启动语音识别，请检查麦克风权限或输入文字。')
+    h.onEnd()
+    return { stop() {} }
   }
   return { stop: () => rec.stop() }
-}
-
-let phraseCursor = 0
-
-// 降级方案：逐字"听写"一句演示语音，保证无麦克风/不支持时仍可完整演示
-export function simulateVoice(h: VoiceHandlers): VoiceSession {
-  const phrase = DEMO_PHRASES[phraseCursor++ % DEMO_PHRASES.length]
-  let i = 0
-  let stopped = false
-  const timer = window.setInterval(() => {
-    if (stopped) return
-    i += 1
-    h.onText(phrase.slice(0, i), i >= phrase.length)
-    if (i >= phrase.length) {
-      window.clearInterval(timer)
-      h.onEnd()
-    }
-  }, 70)
-  return {
-    stop: () => {
-      if (stopped) return
-      stopped = true
-      window.clearInterval(timer)
-      h.onText(phrase, true)
-      h.onEnd()
-    },
-  }
 }

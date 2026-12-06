@@ -464,6 +464,7 @@ class ScreenSampler:
             raise ValueError("duration_seconds must not be negative")
 
         started = self._monotonic()
+        deadline = started
         self.ticks = 0
         pending_window_change = False
         while True:
@@ -476,7 +477,12 @@ class ScreenSampler:
             self.ticks += 1
             if sample is not None:
                 sink(sample)
-            deadline = started + self.ticks * self.interval_seconds
+            # Extra samples on window switches must not postpone the next
+            # scheduled desktop check. Skip missed deadlines after slow grabs.
+            now = self._monotonic()
+            if deadline <= now:
+                intervals = int((now - deadline) / self.interval_seconds) + 1
+                deadline += intervals * self.interval_seconds
             end_wait = min(deadline, started + duration)
             while True:
                 if stop_event is not None and stop_event.is_set():

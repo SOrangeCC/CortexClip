@@ -22,7 +22,6 @@ interface Props {
   events: MemoryEvent[]
   selectedId: number | null
   autoRotate: boolean
-  mock: boolean
   playback: MemoryReplay | null
   replayLabel: string
   onReplay?: () => void
@@ -77,7 +76,7 @@ function between(start: View, end: View, t: number): View {
 }
 
 export function OrbitAtlas({ graph, layout, events, selectedId, autoRotate, onToggleRotation, onSelect, onClose, onJump,
-  mock, playback, onReplay, replayLabel, onCameraInput, relation, onRelation, onCloseRelation, groups, group, onGroup, initialZoom, onZoomChange }: Props) {
+  playback, onReplay, replayLabel, onCameraInput, relation, onRelation, onCloseRelation, groups, group, onGroup, initialZoom, onZoomChange }: Props) {
   const [sceneRef, { w, h }] = useSize<HTMLDivElement>()
   const svgRef = useRef<SVGSVGElement>(null)
   const skyRef = useRef<HTMLCanvasElement>(null)
@@ -403,7 +402,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, autoRotate, onTo
       {relation && relationA && relationB ? <RelationCallout relation={relation} a={relationA} b={relationB}
         width={w} height={h} topInset={70} onJump={onJump} onClose={onCloseRelation} /> :
         selected && projected.has(selected.event_id) ? <AnchoredGraphCard event={selected} orbit={view.orbit}
-        mock={mock} playback={playback} onReplay={onReplay} replayLabel={replayLabel}
+        playback={playback} onReplay={onReplay} replayLabel={replayLabel}
         anchor={projected.get(selected.event_id)!} width={w} height={h} topInset={70}
         onClose={() => onSelect(null)} onJump={onJump} /> :
         <footer className="cc-sky-footer cc-orbit-footer">

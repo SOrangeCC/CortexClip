@@ -2,14 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, ChevronDown, Mic, Minimize2, SlidersHorizontal } from 'lucide-react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { decayStepToForgetPos } from './lib/forgetting'
-import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
-import { api, apiConfig } from './api/client'
+import { api } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
 import { useEvents } from './state/useEvents'
 import { useHint } from './state/useHint'
 import { useRecall } from './state/useRecall'
 import { useToasts } from './state/useToasts'
-import { DemoBar } from './components/DemoBar'
 import { ToastHost } from './components/ToastHost'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { EventDetail } from './components/detail/EventDetail'
@@ -19,7 +17,6 @@ import { NeuralBackdrop } from './components/NeuralBackdrop'
 import { WorkspaceSkeleton } from './components/WorkspaceSkeleton'
 import { AttentionBars } from './components/sidebar/AttentionBars'
 import { ThemeSwitch } from './components/ThemeSwitch'
-import { ModeSwitch } from './components/ModeSwitch'
 import { SettingSwitch } from './components/SettingSwitch'
 import type { MascotMood } from './components/CortexLogo'
 import { PrivacyShield } from './components/PrivacyShield'
@@ -27,24 +24,21 @@ import { MemoryGraph } from './components/graph/MemoryGraph'
 import { ConsolidateModal } from './components/modals/ConsolidateModal'
 import { DejaVuToast } from './components/modals/DejaVuToast'
 import { RecallSidebar } from './components/sidebar/RecallSidebar'
-import { DEMO_PHRASES } from './lib/speech'
 import { ForgetSlider } from './components/wave/ForgetSlider'
 import { WaveLegend, WaveTimeline } from './components/wave/WaveTimeline'
 
 export default function App() {
   const { toasts, push, dismiss } = useToasts()
   const [view, setView] = useState<ViewKey>('home')
-  const isRecallDemo = window.frameElement?.getAttribute('data-entry') === 'recall-demo'
-  const [panel, setPanel] = useState<DeskPanel>(isRecallDemo ? 'recall' : null)
+  const recallEntry = useRef(window.frameElement?.getAttribute('data-entry') === 'recall')
+  const [panel, setPanel] = useState<DeskPanel>(recallEntry.current ? 'recall' : null)
   const [allEvents, setAllEvents] = useState(false)
-  const liveWasActive = useRef(false)
-  const [mock, setMock] = useState(true)
   const [graphSel, setGraphSel] = useState<number | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(initialTheme)
-  const ev = useEvents(push, mock)
+  const ev = useEvents(push)
   const context = useMemo(
-    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision, compact: ev.compact, offlineDemo: isRecallDemo }),
-    [mock, ev.sessionId, ev.revision, ev.compact, isRecallDemo],
+    () => ({ sessionId: ev.sessionId, revision: ev.revision, compact: ev.compact }),
+    [ev.sessionId, ev.revision, ev.compact],
   )
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
@@ -71,25 +65,33 @@ export default function App() {
   }, [context])
 
   useEffect(() => {
-    if (mock && !liveWasActive.current) return
-    liveWasActive.current = !mock
-    void api.hardwareSelectSession(mock ? null : ev.sessionId).catch(() => {})
-  }, [mock, ev.sessionId])
+    if (!ev.loading && !ev.loadError) void api.hardwareSelectSession(ev.sessionId).catch(() => {})
+  }, [ev.sessionId, ev.loading, ev.loadError])
 
   useEffect(() => {
-    if (window.parent !== window) window.parent.postMessage('cortexclip:terminal-ready', '*')
+    if (window.parent === window) return
+    const handleEntry = (event: MessageEvent) => {
+      if (event.source !== window.parent) return
+      if (event.data === 'cortexclip:open-recall') {
+        recallEntry.current = true
+        setPanel('recall')
+      }
+      if (event.data === 'cortexclip:open-terminal') {
+        recallEntry.current = false
+        setPanel(null)
+      }
+    }
+    window.addEventListener('message', handleEntry)
+    window.parent.postMessage('cortexclip:terminal-ready', '*')
+    return () => window.removeEventListener('message', handleEntry)
   }, [])
-  useEffect(() => { setAllEvents(false) }, [mock, ev.sessionId])
+  useEffect(() => { setAllEvents(false) }, [ev.sessionId])
   useEffect(() => { if (sleep.open) setPanel(null) }, [sleep.open])
   useEffect(() => { window.scrollTo(0, 0) }, [view])
 
   useEffect(() => {
-    if (mock) {
-      lastHardwareDecayRef.current = null
-      lastHardwareSeqRef.current = null
-      return
-    }
     let cancelled = false
+    if (!ev.sessionId) return
     let inFlight = false
     const poll = async () => {
       if (inFlight || cancelled) return
@@ -110,7 +112,7 @@ export default function App() {
         } else if (snap.seq > prevSeq) {
           lastHardwareSeqRef.current = snap.seq
           const [kind, actionSessionId, actionEventId] = snap.action.split(':')
-          const sameSession = !ev.sessionId || !actionSessionId || ev.sessionId === actionSessionId
+          const sameSession = !actionSessionId || ev.sessionId === actionSessionId
           if (sameSession) {
             if (kind === 'star') {
               const focusEventId = Number(actionEventId)
@@ -139,20 +141,14 @@ export default function App() {
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [mock, ev.sessionId, setForgetPos, refreshFromHardware])
+  }, [ev.sessionId, setForgetPos, refreshFromHardware])
 
   useEffect(() => {
     // A srcdoc frame can report URL origin "null" even on a localhost page.
     if (window.parent === window) return
-    window.parent.postMessage({ type: 'cortexclip:terminal-busy', busy: !mock && ev.modeLocked }, '*')
+    window.parent.postMessage({ type: 'cortexclip:terminal-busy', busy: ev.modeLocked }, '*')
     return () => window.parent.postMessage({ type: 'cortexclip:terminal-busy', busy: false }, '*')
-  }, [mock, ev.modeLocked])
-
-  const changeMode = (next: boolean) => {
-    if (next === mock || ev.modeLocked) return
-    setMock(next)
-    push('info', next ? '已切换到 Mock 模式：使用本地模拟数据' : `已切换到 Live 模式：请求 ${apiConfig.BASE_URL}`)
-  }
+  }, [ev.modeLocked])
 
   const goTimeline = useCallback(
     (id: number) => {
@@ -173,23 +169,19 @@ export default function App() {
     goTimeline(id)
   }
 
-  const triggerHint = () => {
-    setPanel(null)
-    setView('timeline')
-    if (ev.selectedId === DEJAVU_SOURCE_ID) void hint.trigger(DEJAVU_SOURCE_ID)
-    else ev.jumpTo(DEJAVU_SOURCE_ID)
-  }
-
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
   const openEvent = (id: number) => { ev.setSelectedId(id); setPanel('detail') }
   const changeView = (next: ViewKey) => { setPanel(null); setView(next) }
   const closePanel = () => {
-    if (!isRecallDemo) setPanel(null)
+    if (!recallEntry.current) setPanel(null)
     else if (panel === 'detail') setPanel('recall')
     else window.parent.postMessage('cortexclip:close-terminal', '*')
   }
-  const titles = { detail: '记忆详情', recall: '记忆召回', attention: '注意力偏好', settings: '终端设置', demo: '案例导览' }
-  const sleepDisabled = !mock && (ev.loading || Boolean(ev.loadError) || !ev.sessionId)
+  const titles = { detail: '记忆详情', recall: '记忆召回', attention: '注意力偏好', settings: '终端设置' }
+  const sleepDisabled = ev.loading || Boolean(ev.loadError) || !ev.events.length
+  const emptyMessage = ev.loadError ? '等待连接本机采集服务。'
+    : ev.recording ? '正在采集本机活动，等待第一条情景切片…'
+    : '还没有情景切片。点击「开始录制」采集本机活动，或在设置中选择已有会话。'
 
   const mascotMood: MascotMood = sleep.open
     ? 'sleep'
@@ -204,24 +196,24 @@ export default function App() {
   return (
     <div className="studio-shell">
       <NeuralBackdrop variant="workspace" />
-      <TopBar mascotMood={mascotMood} view={view} onView={changeView} onSettings={() => setPanel('settings')} mock={mock}
+      <TopBar mascotMood={mascotMood} view={view} onView={changeView} onSettings={() => setPanel('settings')}
         recording={ev.recording} elapsed={ev.elapsed} onRecord={ev.toggleRecording}
         recordState={ev.recordState} recordBusy={ev.recordBusy} forgetBusy={ev.forgetBusy}
         liveLoading={ev.loading || Boolean(ev.loadError)} modeLocked={ev.modeLocked} />
-      {!mock && ev.loadError && panel !== 'settings' && <div role="alert" className="studio-issue">
+      {ev.loadError && panel !== 'settings' && <div role="alert" className="studio-issue">
         <span>{ev.loadError}</span><button onClick={() => setPanel('settings')}>打开会话设置</button>
       </div>}
-      {view === 'home' && <MemoryDesk events={ev.events} loading={ev.loading} mock={mock}
+      {view === 'home' && <MemoryDesk events={ev.events} loading={ev.loading} emptyMessage={emptyMessage}
         onTimeline={() => changeView('timeline')} onGraph={() => changeView('graph')} onPanel={setPanel}
         sleepDisabled={sleepDisabled} onConsolidate={() => void sleep.run()} onOpenEvent={openEvent} />}
 
       {view === 'timeline' && <main className="studio-page studio-timeline">
-        <div className="studio-page-head"><div><h1>记忆时间轴</h1><p>{mock ? '演示会话' : '本地会话'} <span>·</span> {ev.events.length} 个情景切片</p></div>
+        <div className="studio-page-head"><div><h1>记忆时间轴</h1><p>本地会话 <span>·</span> {ev.events.length} 个情景切片</p></div>
           <button className="studio-subtle" onClick={() => setPanel('recall')}>召回记忆</button></div>
         <section className="studio-chart-surface" aria-label="脑电波记忆时间轴">
           <div className="studio-section-head"><h2><Activity size={19}/>脑电波</h2><WaveLegend /></div>
           <div className="studio-wave-viewport">{ev.loading ? <WorkspaceSkeleton kind="plot" /> :
-            <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
+            <WaveTimeline emptyMessage={emptyMessage} events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
           <details className="studio-decay"><summary><SlidersHorizontal size={16}/>遗忘时间模拟<ChevronDown size={16}/></summary>
             <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
           </details>
@@ -230,33 +222,30 @@ export default function App() {
           {ev.events.length > 4 && <button className="studio-link" aria-expanded={allEvents} onClick={() => setAllEvents(!allEvents)}>
             {allEvents ? '收起列表' : '查看全部 ' + ev.events.length + ' 条'} <ChevronDown size={15}/></button>}</div>
           <div className="studio-list-surface">{ev.loading ? <WorkspaceSkeleton /> : ev.events.length ?
-            <EventList events={(allEvents ? ev.events : ev.events.slice(-4)).slice().reverse()} mock={mock} onOpen={openEvent}/> :
-            <p className="studio-empty">会话中还没有记忆片段。</p>}</div>
+            <EventList events={(allEvents ? ev.events : ev.events.slice(-4)).slice().reverse()} onOpen={openEvent}/> :
+            <p className="studio-empty">{emptyMessage}</p>}</div>
         </section>
       </main>}
       {view === 'graph' && <main className="studio-page studio-atlas" aria-label="联想星图">
         {ev.loading ? <WorkspaceSkeleton kind="plot" label="正在读取星图"/> :
-          <MemoryGraph key={mock ? 'mock' : ev.sessionId ?? 'live'} events={ev.events} context={context}
+          <MemoryGraph key={ev.sessionId ?? 'new'} events={ev.events} context={context}
             selectedId={graphSel} onSelect={setGraphSel} onReplayStation={ev.setSelectedId} onJump={goTimeline}/>}
       </main>}
 
       {panel && <WorkspaceDialog key={panel} title={titles[panel]} wide={panel === 'detail'} onClose={closePanel}>
         {panel === 'detail' && <section className="cc-detail">
           {ev.loading ? <WorkspaceSkeleton kind="report" /> : <EventDetail key={ev.revision}
-            event={ev.selected} liveSessionId={ev.sessionId} mock={mock} exportAllowed={!ev.modeLocked && !ev.loading}
+            event={ev.selected} liveSessionId={ev.sessionId} exportAllowed={!ev.modeLocked && !ev.loading}
             onToggleStar={id => void ev.toggleStar(id)} onNotify={msg => push('success', msg)}/>}
         </section>}
-        {panel === 'recall' && <RecallSidebar chatOnly initialQuery={isRecallDemo && recall.messages.length === 1 ? DEMO_PHRASES[0] : ''}
+        {panel === 'recall' && <RecallSidebar chatOnly
           attention={ev.attention} messages={recall.messages} busy={recall.busy}
           events={ev.events} onAsk={q => void recall.ask(q)} onClear={recall.clear} onLocate={goTimeline} onNotice={onNotice}/>}
         {panel === 'attention' && (ev.loading ? <WorkspaceSkeleton /> : <AttentionBars items={ev.attention}/>)}
-        {panel === 'demo' && <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => changeView('graph')}/>}
         {panel === 'settings' && <div className="studio-settings-body">
-          <div className="studio-setting-row"><span>数据来源</span><ModeSwitch mock={mock} onChange={changeMode} disabled={ev.modeLocked}/></div>
           <div className="studio-setting-row"><span>界面外观</span><ThemeSwitch theme={theme} onChange={changeTheme}/></div>
           <div className="studio-setting-row"><span>采集隐私</span>
             <PrivacyShield
-              mock={mock}
               blacklist={ev.blacklist}
               onToggle={ev.toggleBlacklist}
               customApps={ev.customApps}
@@ -271,7 +260,7 @@ export default function App() {
               liveLoading={ev.loading || Boolean(ev.loadError)}
             />
           </div>
-          {!mock && <div className="studio-session-options">
+          <div className="studio-session-options">
               <label htmlFor="live-session" className="text-label2">录制会话</label>
               <select
                 id="live-session"
@@ -300,7 +289,7 @@ export default function App() {
                 disabled={ev.loading || ev.modeLocked} onChange={ev.setCompact}
                 title="自动合并相邻的低强度记忆，并保留星标记忆和高显著关键帧" />
               {ev.loadError && <span role="alert" className="text-coral">{ev.loadError}</span>}
-          </div>}
+          </div>
         </div>}
       </WorkspaceDialog>}
       <ConsolidateModal open={sleep.open} busy={sleep.busy} data={sleep.data} onClose={sleep.close} onJump={jumpFromSleep} onNotify={m => push('success', m)} />

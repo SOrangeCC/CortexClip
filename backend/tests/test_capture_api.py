@@ -13,13 +13,12 @@ pytest.importorskip("uvicorn")
 
 from app.api import jobs
 from app.api.server import create_app
-from app.asr.backend import FakeASRBackend
 from app.asr.capture_asr import run_asr_for_capture
 from app.capture.session_store import TimelineStore
 from app.vlm.indexer import index_session
 from app.vlm.local_vlm import MockVLMBackend
 
-from test_capture_asr import _write_wav
+from test_capture_asr import FixtureTranscriber, FixtureVision, _write_wav
 
 ORIGIN = 1_796_440_000_000
 PREFIX = "/api/sessions"
@@ -92,8 +91,8 @@ def _seed(root):
             store.log_event(timestamp_ms=ORIGIN + offset, frame_path=frame, window_title=title,
                             audio_segment_path=audio, audio_offset_ms=0, frame_diff_score=0.2)
         store.log_event(timestamp_ms=ORIGIN + 312_000, is_duplicate=True)
-    run_asr_for_capture(root, directory.name, FakeASRBackend())
-    assert index_session(root, directory.name, MockVLMBackend()).asr_segments_used == 2
+    run_asr_for_capture(root, directory.name, FixtureTranscriber())
+    assert index_session(root, directory.name, FixtureVision()).asr_segments_used == 2
     return directory
 
 
@@ -106,7 +105,7 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert status == 200
     assert headers["X-Cortex-Session"] == directory.name
     old, recent = events
-    assert set(recent) == {"event_id", "time", "recorded_at", "app", "window_title", "kind", "summary",
+    assert set(recent) == {"event_id", "time", "recorded_at", "app", "process_name", "window_title", "kind", "summary",
                           "keywords", "salience_score", "memory_strength", "base_strength",
                           "is_starred", "duration", "frame_path", "asr", "breakdown", "category"}
     assert recent["asr"][0]["t"] == recent["time"]
@@ -169,7 +168,7 @@ def test_write_requests_do_not_follow_latest_session(tmp_path, client):
     assert client("GET", demo + "/timeline")[1]["X-Cortex-Session"] == first.name
     assert client("POST", demo + "/events/2/star", {"starred": True})[1]["X-Cortex-Session"] == first.name
     bad = f"{PREFIX}/misspelled"
-    assert client("GET", bad + "/timeline")[1]["X-Cortex-Session"] == "newer"
+    assert client("GET", bad + "/timeline")[0] == 404
     assert client("POST", bad + "/events/1/star", {"starred": True})[0] == 404
     assert client("DELETE", bad + "/recent")[0] == 404
     assert client("DELETE", demo + "/recent")[0] == 404
@@ -205,7 +204,7 @@ def test_interrupted_purge_hides_files_and_retries(tmp_path, client, monkeypatch
         assert frame.is_file() and audio.is_file()
         assert client("GET", route + f"/frames/{frame.name}")[0] == 404
         assert client("POST", route + "/record/start", {"duration": 1})[0] == 409
-        result = run_asr_for_capture(tmp_path, directory.name, FakeASRBackend(), force=True)
+        result = run_asr_for_capture(tmp_path, directory.name, FixtureTranscriber(), force=True)
         assert result.segments_written == 1
         with closing(sqlite3.connect(directory / "memory.db")) as db:
             assert db.execute("SELECT COUNT(*) FROM asr_segments").fetchone() == (1,)
@@ -245,9 +244,45 @@ def test_recording_start_is_nonblocking_and_stop_is_cooperative(tmp_path, client
     request = {"duration": None, "interval": 0.25, "exclude_processes": [" Private.exe "],
                "exclude_window_titles": ["Personal Vault"]}
     assert client("POST", route + "/start", request)[2]["state"] == "recording"
-    assert client("GET", route + "/status")[2]["state"] == "recording"
+    status = client("GET", route + "/status")[2]
+    assert status["state"] == "recording" and status["started_at_ms"] > 0
+    assert client("GET", PREFIX)[2] == [dict(session_id="capture-api-test", events=0, start_ms=None,
+                                            end_ms=None, record_state="recording")]
+    assert client("GET", f"{PREFIX}/capture-api-test/timeline")[2] == []
     assert client("POST", route + "/stop")[2]["state"] == "stopping"
     assert _wait(client, route + "/status", "stopped")["capture"]["events"] == 3
+
+
+def test_timeline_reads_committed_frames_while_recording(tmp_path, client, monkeypatch):
+    from threading import Event
+
+    committed = Event()
+    session_id = "live-foreground"
+    route = f"{PREFIX}/{session_id}"
+
+    def capture(root, session_id, *, stop_event, **_):
+        with TimelineStore.open(root / "sessions" / session_id / "memory.db") as store:
+            store.log_event(timestamp_ms=ORIGIN, window_title="PDF - Firefox", process_name="firefox.exe",
+                            frame_path="frames/1.jpg")
+            store.log_event(timestamp_ms=ORIGIN + 250, window_title="My notes", process_name="Writer.exe",
+                            frame_path="frames/2.jpg")
+            committed.set()
+            assert stop_event.wait(5)
+        return SimpleNamespace(to_dict=lambda: {"events": 2})
+
+    monkeypatch.setattr(jobs, "run_capture", capture)
+    monkeypatch.setattr(jobs, "configured_vlm_backend", lambda: None)
+    assert client("POST", route + "/record/start", {})[2]["state"] == "recording"
+    try:
+        assert committed.wait(2)
+        events = client("GET", route + "/timeline")[2]
+        assert [(row["recorded_at"], row["app"], row["process_name"], row["window_title"]) for row in events] == [
+            (ORIGIN, "Firefox", "firefox.exe", "PDF - Firefox"),
+            (ORIGIN + 250, "Writer", "Writer.exe", "My notes"),
+        ]
+    finally:
+        client("POST", route + "/record/stop")
+    assert _wait(client, route + "/record/status", "stopped")["index"] is None
 
 
 def _assert_hardware_shape(status_payload):

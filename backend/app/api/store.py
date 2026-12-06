@@ -16,14 +16,18 @@ from ..vlm.indexer import ASR_SEGMENTS_TABLE, EpisodicIndexStore, Keyframe, _val
 
 CATEGORIES = dict(paper="doc", traceback="code", issue="code", docs="doc", video="video",
                   music="video", idle="idle", edit="code", run="code", success="code")
-APP_KIND = (
-    (r"bilibili|b站", "Bilibili", "video"),
-    (r"音乐|spotify|网易云|qqmusic", "音乐", "music"),
-    (r"\bpdf\b|论文|acrord", "PDF阅读器", "paper"),
-    (r"visual studio code|vs code|^code\.exe", "VS Code", "edit"),
-    (r"powershell|terminal|终端|cmd\.exe|conhost", "终端", "run"),
-    (r"edge|chrome|firefox|浏览器|github|docs", "Edge", "docs"),
+ACTIVITY_KIND = (
+    (r"bilibili|b站", "video"),
+    (r"音乐|spotify|网易云|qqmusic", "music"),
+    (r"\bpdf\b|论文|acrord", "paper"),
+    (r"visual studio code|vs code|^code\.exe", "edit"),
+    (r"powershell|terminal|终端|cmd\.exe|conhost", "run"),
 )
+PROCESS_LABELS = {
+    "msedge": "Edge", "chrome": "Chrome", "firefox": "Firefox", "brave": "Brave",
+    "code": "VS Code", "windowsterminal": "Windows Terminal", "powershell": "PowerShell",
+    "pwsh": "PowerShell", "cmd": "命令提示符", "explorer": "文件资源管理器",
+}
 CONTENT_KIND = (
     (r"\b(?:oom|traceback|error)\b|报错|显存不足|异常", "traceback"),
     (r"\b\d+\s+passed\b|successfully|测试通过", "success"),
@@ -45,15 +49,16 @@ def session_name(requested: str) -> str:
 
 
 def _app_and_kind(process: str, title: str, summary: str, keywords: list[str]) -> tuple[str, str]:
-    for pattern, app, kind in APP_KIND:
-        if re.search(pattern, f"{process} {title}".strip(), re.I):
-            break
-    else:
-        app, kind = "桌面", "docs" if title else "idle"
+    executable = Path(process.strip().replace("\\", "/")).name
+    name = re.sub(r"\.exe$", "", executable, flags=re.I)
+    app = PROCESS_LABELS.get(name.casefold(), name or "未知应用")
     for pattern, classification in CONTENT_KIND:
         if re.search(pattern, " ".join([title, summary, *keywords]), re.I):
             return app, classification
-    return app, kind
+    for pattern, kind in ACTIVITY_KIND:
+        if re.search(pattern, f"{process} {title}".strip(), re.I):
+            return app, kind
+    return app, "docs" if title or process else "idle"
 
 
 def media_file(session_dir: Path, stored: str | None, folder: str) -> Path | None:
@@ -70,6 +75,9 @@ def media_file(session_dir: Path, stored: str | None, folder: str) -> Path | Non
 class SessionReader:
     def __init__(self, path: Path):
         self.index = EpisodicIndexStore.open(path)
+        if not self.index._table_exists("timeline_events"):
+            self.index.close()
+            raise FileNotFoundError("Capture database is initializing")
         self.db = self.index._conn
         self.directory = path.parent
         self.session_id = self.directory.name
@@ -107,7 +115,7 @@ class SessionReader:
                 SELECT t.*, e.summary, e.salience_hint, e.keywords, s.is_starred,
                        LEAD(t.timestamp_ms) OVER (ORDER BY t.timestamp_ms, t.event_id) AS next_ms
                 FROM timeline_events t
-                LEFT JOIN episodic_index e ON e.event_id = t.event_id
+                LEFT JOIN episodic_index e ON e.event_id = t.event_id AND e.backend <> 'mock'
                 LEFT JOIN memory_state s ON s.event_id = t.event_id
                 WHERE t.is_duplicate = 0 AND t.frame_path <> ''
                 ORDER BY t.timestamp_ms, t.event_id
@@ -141,11 +149,12 @@ class SessionReader:
                      if frame else None)
         keyframe = Keyframe(row["event_id"], timestamp, title, row["frame_path"], visual,
                             row["audio_segment_path"], row["audio_offset_ms"])
-        speech = self.index.asr_segments_for(keyframe, columns=asr_columns, session_start_ms=start_ms)
+        speech = self.index.asr_segments_for(keyframe, columns=asr_columns, session_start_ms=start_ms,
+                                              exclude_fake=True)
         asr = [{"t": max(0, (milliseconds - timestamp) / 1000) if player_offsets else local_time(milliseconds),
                 "text": text} for milliseconds, text in speech]
         return dict(event_id=row["event_id"], time=local_time(timestamp), recorded_at=timestamp,
-                    app=app, window_title=title,
+                    app=app, process_name=row["process_name"] or "", window_title=title,
                     kind=kind, summary=summary, keywords=keywords, salience_score=salience,
                     memory_strength=1.0 if starred else base, base_strength=base, is_starred=starred,
                     duration=max(3, min(120, round((next_ms - timestamp) / 1000))), frame_path=frame_url,
@@ -158,7 +167,7 @@ class SessionReader:
             try:
                 row = self.db.execute("""
                     SELECT e.salience_hint, t.frame_diff_score FROM timeline_events t
-                    LEFT JOIN episodic_index e ON e.event_id = t.event_id
+                    LEFT JOIN episodic_index e ON e.event_id = t.event_id AND e.backend <> 'mock'
                     WHERE t.event_id = ? AND t.is_duplicate = 0 AND t.frame_path <> ''
                 """, (event_id,)).fetchone()
                 if row is None:
@@ -225,17 +234,15 @@ class Sessions:
         try:
             return self.open(requested)
         except FileNotFoundError:
-            if not fallback:
+            if not fallback or requested != "demo-session-001":
                 raise
             with self.lock:
-                if requested == "demo-session-001" and self.demo_session_id is not None:
+                if self.demo_session_id is not None:
                     return self.open(self.demo_session_id)
                 if available := self.available():
                     reader = self.open(available[0]["session_id"])
-                    if requested == "demo-session-001":
-                        # The old frontend identifies events only by ID.
-                        # Keep its implicit session stable for this service run.
-                        self.demo_session_id = reader.session_id
+                    # The old frontend identifies events only by ID.
+                    self.demo_session_id = reader.session_id
                     return reader
                 raise
 

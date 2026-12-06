@@ -415,6 +415,7 @@ class EpisodicIndexStore:
         lookahead_ms: int = DEFAULT_ASR_LOOKAHEAD_MS,
         columns: Optional[Sequence[str]] = None,
         session_start_ms: Optional[int] = None,
+        exclude_fake: bool = False,
     ) -> List[Tuple[int, str]]:
         """Return aligned (timeline milliseconds, text) pairs, including legacy ASR."""
         if columns is None:
@@ -438,6 +439,8 @@ class EpisodicIndexStore:
         text = _quote_identifier(text_col)
         order = begin if begin_col else "rowid"
         filters = [f"trim({text}) <> ''"]
+        if exclude_fake and "source" in columns:
+            filters.append("COALESCE(source, '') <> 'fake'")
         params: list[Any] = []
         offsets = [0]
         if path_col:
@@ -632,6 +635,7 @@ def index_session(
                     event,
                     lookback_ms=asr_lookback_ms,
                     lookahead_ms=asr_lookahead_ms,
+                    exclude_fake=backend_name != MockVLMBackend.name,
                 )
             )
             if asr_text:

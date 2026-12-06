@@ -16,7 +16,6 @@ interface Props {
   recordBusy: boolean
   forgetBusy: boolean
   liveLoading: boolean
-  mock: boolean
   modeLocked: boolean
   elapsed: number
 }
@@ -31,7 +30,7 @@ export function TopBar(p: Props) {
   const pending = p.recordBusy || p.recordState === 'stopping' || p.recordState === 'indexing'
   const status = p.recordState === 'indexing' ? '正在索引' : p.recording || p.recordState === 'stopping' ? '正在停止' : '正在启动'
   return <header className="studio-bar"><div className="studio-bar-inner">
-    <button className="studio-brand" aria-label="返回首页" title="返回首页" disabled={!p.mock && p.modeLocked}
+    <button className="studio-brand" aria-label="返回首页" title="返回首页" disabled={p.modeLocked}
       onClick={() => window.parent === window ? p.onView('home') : window.parent.postMessage('cortexclip:close-terminal', '*')}>
       <CortexLogo size={38} mood={p.mascotMood} className="shrink-0" /><span>CortexClip</span>
     </button>
@@ -42,7 +41,7 @@ export function TopBar(p: Props) {
     <div className="studio-actions">
       <button className="studio-record" onClick={p.onRecord} aria-pressed={p.recording}
         aria-label={pending ? status : p.recording ? '停止录制' : '开始录制'}
-        disabled={pending || p.forgetBusy || (!p.mock && p.liveLoading && !p.recording)}>
+        disabled={pending || p.forgetBusy || (p.liveLoading && !p.recording)}>
         {pending ? <Loader2 size={15} className="animate-spin" /> : p.recording ? <Square size={12} fill="currentColor" /> : <i />}
         {pending ? status : p.recording ? '停止录制' : '开始录制'}
         {(p.recording || (p.recordState === 'stopped' && p.elapsed > 0)) && <time>{mmss(p.elapsed)}</time>}

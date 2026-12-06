@@ -31,10 +31,11 @@ from ..vlm.local_vlm import (
 logger = logging.getLogger(__name__)
 
 STOP = set("的了我在看哪个什么怎么吗吧呢啊是有和把被给让对于到之前刚才一下帮找回里提到")
+BROWSER_APPS = {"Edge", "Chrome", "Firefox", "Brave", "Bilibili"}
 RULES = (
     (r"报错|错误|异常|爆|oom|traceback|红色", 2.5, "红色报错事件", "kind", {"traceback"}),
-    (r"网页|浏览器|issue|github|搜", 1.6, "浏览器网页", "app", {"Edge"}),
-    (r"b ?站|bilibili|视频|教程|up ?主", 2.6, "B 站视频", "app", {"Bilibili"}),
+    (r"网页|浏览器|issue|github|搜", 1.6, "浏览器网页", "app", BROWSER_APPS),
+    (r"b ?站|bilibili|视频|教程|up ?主", 2.6, "视频", "kind", {"video"}),
     (r"参数|配置|改|调", 1.4, "参数调整", "kind", {"edit", "run"}),
     (r"论文|pdf", 2.2, "论文阅读", "kind", {"paper"}),
     (r"测试|通过|pytest|成功", 2.2, "测试通过", "kind", {"success"}),
@@ -65,7 +66,7 @@ def _scripted(query: str, events: list[dict]) -> list[tuple[float, dict, list[st
         errors = [i for i, event in enumerate(events) if event["kind"] == "traceback"]
         if errors:
             prefix = events[:errors[-1]]
-            webpages = [event for event in reversed(prefix) if event["app"] in {"Edge", "Bilibili"}]
+            webpages = [event for event in reversed(prefix) if event["app"] in BROWSER_APPS]
             return [(8.6 - i * 2, event, ["报错前浏览的页面"]) for i, event in enumerate(webpages[:3])]
     if re.search("显存不足", query) and re.search("参数|改", query):
         matches = [e for e in events if e["kind"] in {"edit", "run", "issue"} and

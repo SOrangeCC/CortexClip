@@ -49,18 +49,18 @@ export const initialTheme = (): ThemeMode => {
 applyTheme(initialTheme())
 
 export const KIND_LABEL: Record<EventKind, string> = {
-  paper: '论文精读',
-  traceback: '首次 CUDA OOM',
-  issue: 'GitHub Issue',
-  docs: '官方文档',
-  video: 'B 站量化教程',
-  idle: '桌面空闲',
-  music: '切歌',
-  edit: '改 batch_size',
-  scale: '调图像缩放',
-  traceback2: '再次 OOM',
-  run: '修复重跑',
-  success: '190 passed',
+  paper: '阅读文档',
+  traceback: '错误信息',
+  issue: '问题讨论',
+  docs: '窗口活动',
+  video: '视频',
+  idle: '桌面活动',
+  music: '音乐',
+  edit: '编辑',
+  scale: '设置调整',
+  traceback2: '错误信息',
+  run: '终端活动',
+  success: '运行结果',
 }
 
 export const HIGH_SALIENCE = 0.85

@@ -16,6 +16,7 @@ from app.api.store import SessionReader
 from app.capture.session_store import TimelineStore
 from app.vlm.indexer import index_session
 from app.vlm.local_vlm import ENDPOINT_ENV_VARS, MockVLMBackend, configured_vlm_backend
+from test_capture_asr import FixtureVision
 
 EPOCH = 1_796_440_000_000
 
@@ -72,7 +73,7 @@ def test_purge_invalidates_distant_summaries_using_deleted_speech(reader, tmp_pa
     else:
         reader.db.execute("INSERT INTO asr_segments(begin_ms, end_ms, text) VALUES (?, ?, ?)",
                           (EPOCH + 85_000, EPOCH + 87_000, "recent speech"))
-    index_session(tmp_path, reader.session_id, MockVLMBackend(), asr_lookahead_ms=90_000)
+    index_session(tmp_path, reader.session_id, FixtureVision(), asr_lookahead_ms=90_000)
     assert "recent speech" in reader.timeline()[0]["summary"]
     if replace_speech:
         reader.db.execute("DELETE FROM asr_segments")
@@ -90,7 +91,7 @@ def test_purge_invalidates_distant_summaries_using_deleted_speech(reader, tmp_pa
 def test_export_snapshot_changes_with_stars_and_external_reindex(reader, tmp_path):
     manager = jobs.Jobs(tmp_path)
     manager.ffmpeg = "no-such-ffmpeg"
-    index_session(tmp_path, reader.session_id, MockVLMBackend())
+    index_session(tmp_path, reader.session_id, FixtureVision())
 
     def export_event():
         assert manager.start_export(reader)["state"] == "exporting"
@@ -119,6 +120,15 @@ def test_live_config_detects_api_key_without_model_or_endpoint(monkeypatch):
     assert configured_vlm_backend() is None
     monkeypatch.setenv("CORTEX_VLM_API_KEY", "test-only")
     assert configured_vlm_backend() == "auto"
+
+
+def test_mock_analysis_of_real_frame_shows_observed_title_only(reader, tmp_path):
+    reader.db.execute("INSERT INTO asr_segments(begin_ms, end_ms, text, source) VALUES (?, ?, ?, ?)",
+                      (EPOCH, EPOCH + 100, "test transcript", "fake"))
+    index_session(tmp_path, reader.session_id, MockVLMBackend())
+    row, = reader.timeline()
+    assert row["summary"] == row["window_title"] == "old event"
+    assert row["asr"] == [] and row["keywords"] == []
 
 
 def test_live_config_with_only_a_model_replaces_old_mock_summaries(reader, tmp_path, monkeypatch):
