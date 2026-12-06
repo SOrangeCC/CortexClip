@@ -16,6 +16,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from ..privacy_mode import is_global_privacy_enabled, local_privacy_endpoint, local_privacy_model
 from ..storage.fsutil import scratch_directory
 from ..vlm.local_vlm import (
     API_KEY_ENV_VAR,
@@ -102,18 +103,25 @@ class OpenAICompatASRBackend(ASRBackend):
 
     def __init__(self, model: str | None = None, *, endpoint: str | None = None,
                  ffmpeg: str = "ffmpeg"):
-        base = (endpoint or os.environ.get("CORTEX_ASR_ENDPOINT") or
-                "http://127.0.0.1:8080/v1").rstrip("/")
-        base = base.removesuffix("/audio/transcriptions")
-        self.api_key = (os.environ.get("CORTEX_ASR_API_KEY") or "").strip() or None
+        if is_global_privacy_enabled():
+            self.api_key = None
+            base = local_privacy_endpoint()
+        else:
+            base = (endpoint or os.environ.get("CORTEX_ASR_ENDPOINT") or
+                    "http://127.0.0.1:8080/v1").rstrip("/")
+            base = base.removesuffix("/audio/transcriptions")
+            self.api_key = (os.environ.get("CORTEX_ASR_API_KEY") or "").strip() or None
         try:
             self.endpoint = (
-                normalize_endpoint(base, allow_remote=bool(self.api_key)).removesuffix("/chat/completions")
+                normalize_endpoint(base, allow_remote=False if is_global_privacy_enabled() else bool(self.api_key)).removesuffix("/chat/completions")
                 + "/audio/transcriptions"
             )
-        except VLMUnavailable as exc:
+        except (VLMUnavailable, ValueError) as exc:
             raise ASRDeviceUnavailable(str(exc)) from exc
-        self.model = model or os.environ.get("CORTEX_ASR_SERVER_MODEL") or "whisper-1"
+        self.model = (
+            local_privacy_model() if is_global_privacy_enabled()
+            else (model or os.environ.get("CORTEX_ASR_SERVER_MODEL") or "whisper-1")
+        )
         self.ffmpeg = ffmpeg
 
     def transcribe(self, audio: AudioRef) -> dict:
@@ -221,36 +229,46 @@ class GeminiChatASRBackend(ASRBackend):
         retry_backoff: float = DEFAULT_RETRY_BACKOFF_SECONDS,
         sleep=time.sleep,
     ):
-        raw_key = api_key if api_key is not None else (
-            os.environ.get("CORTEX_ASR_API_KEY") or os.environ.get(API_KEY_ENV_VAR)
-        )
-        self.api_key = (raw_key or "").strip() or None
+        if is_global_privacy_enabled():
+            self.api_key = None
+            try:
+                self.endpoint = normalize_endpoint(local_privacy_endpoint(), allow_remote=False)
+            except (VLMUnavailable, ValueError) as exc:
+                raise ASRDeviceUnavailable(str(exc)) from exc
+            self.model = local_privacy_model()
+            self._use_input_audio = True
+        else:
+            raw_key = api_key if api_key is not None else (
+                os.environ.get("CORTEX_ASR_API_KEY") or os.environ.get(API_KEY_ENV_VAR)
+            )
+            self.api_key = (raw_key or "").strip() or None
 
-        base = (endpoint or "").strip()
-        if not base:
-            for env_name in ("CORTEX_ASR_ENDPOINT", "CORTEX_ASR_BASE_URL", *ENDPOINT_ENV_VARS):
-                candidate = (os.environ.get(env_name) or "").strip()
-                if candidate:
-                    base = candidate
+            base = (endpoint or "").strip()
+            if not base:
+                for env_name in ("CORTEX_ASR_ENDPOINT", "CORTEX_ASR_BASE_URL", *ENDPOINT_ENV_VARS):
+                    candidate = (os.environ.get(env_name) or "").strip()
+                    if candidate:
+                        base = candidate
+                        break
+            try:
+                self.endpoint = normalize_endpoint(base or "http://127.0.0.1:8080/v1", allow_remote=bool(self.api_key))
+            except VLMUnavailable as exc:
+                raise ASRDeviceUnavailable(str(exc)) from exc
+
+            resolved_model = ""
+            for candidate in (
+                model,
+                os.environ.get("CORTEX_ASR_SERVER_MODEL"),
+                os.environ.get("CORTEX_ASR_MODEL"),
+                os.environ.get(SERVER_MODEL_ENV_VAR),
+                os.environ.get(MODEL_ENV_VAR),
+            ):
+                text = str(candidate or "").strip()
+                if text:
+                    resolved_model = text
                     break
-        try:
-            self.endpoint = normalize_endpoint(base or "http://127.0.0.1:8080/v1", allow_remote=bool(self.api_key))
-        except VLMUnavailable as exc:
-            raise ASRDeviceUnavailable(str(exc)) from exc
-
-        resolved_model = ""
-        for candidate in (
-            model,
-            os.environ.get("CORTEX_ASR_SERVER_MODEL"),
-            os.environ.get("CORTEX_ASR_MODEL"),
-            os.environ.get(SERVER_MODEL_ENV_VAR),
-            os.environ.get(MODEL_ENV_VAR),
-        ):
-            text = str(candidate or "").strip()
-            if text:
-                resolved_model = text
-                break
-        self.model = resolved_model or "gemini-4-hydrogen"
+            self.model = resolved_model or "gemini-4-hydrogen"
+            self._use_input_audio = False
         self.ffmpeg = ffmpeg
         self.timeout = max(1e-3, float(timeout))
         self.max_retries = max(0, int(max_retries))
@@ -268,6 +286,12 @@ class GeminiChatASRBackend(ASRBackend):
             ',"text":"..."}]}. '
             'If there is only silence or non-speech noise, return {"language":"","segments":[]}.'
         )
+        audio_b64 = base64.b64encode(data).decode("ascii")
+        audio_part = (
+            {"type": "input_audio", "input_audio": {"data": audio_b64, "format": "wav"}}
+            if self._use_input_audio
+            else {"type": "image_url", "image_url": {"url": f"data:audio/wav;base64,{audio_b64}"}}
+        )
         payload = {
             "model": self.model,
             "messages": [
@@ -275,12 +299,7 @@ class GeminiChatASRBackend(ASRBackend):
                     "role": "user",
                     "content": [
                         {"type": "text", "text": prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:audio/wav;base64,{base64.b64encode(data).decode('ascii')}",
-                            },
-                        },
+                        audio_part,
                     ],
                 }
             ],

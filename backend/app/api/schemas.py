@@ -11,6 +11,11 @@ class RecallRequest(BaseModel):
     compact: bool = False
 
 
+class ChatRecallRequest(BaseModel):
+    query: str = Field(max_length=2000)
+    events: list[dict] = Field(default_factory=list, max_length=200)
+
+
 class StarRequest(BaseModel):
     starred: bool
 
@@ -33,3 +38,22 @@ class HardwareDecayRequest(BaseModel):
 
 class HardwareSessionRequest(BaseModel):
     session_id: str | None = None
+
+
+class PrivacyModeRequest(BaseModel):
+    enabled: bool
+    auto_start: bool = True
+    stop_server_on_disable: bool = True
+    model_path: str | None = Field(default=None, max_length=500)
+    mmproj_path: str | None = Field(default=None, max_length=500)
+    shield_presets: dict[str, bool] | None = None
+    custom_apps: list[Exclusion] | None = Field(default=None, max_length=64)
+
+
+class PrivacyShieldUpdateRequest(BaseModel):
+    presets: dict[str, bool] | None = None
+    custom_apps: list[Exclusion] | None = Field(default=None, max_length=64)
+
+
+class PrivacyShieldCustomAppRequest(BaseModel):
+    app: Exclusion

@@ -19,6 +19,7 @@ from .asr.capture_backends import GeminiChatASRBackend, OpenAICompatASRBackend, 
 from .asr.device import ASRDeviceUnavailable
 from .capture.audio_recorder import AudioInputSpec, build_segment_args, resolve_input_specs
 from .capture.screen_sampler import MssGrabber, ensure_screen_backend
+from .privacy_mode import get_privacy_manager
 from .vlm.local_vlm import (
     configured_vlm_backend,
     OpenAICompatVLMBackend,
@@ -252,4 +253,4 @@ def diagnose(*, probe: bool = False, monitor: int = 1) -> dict:
     else:
         status = "ready"
     return {"status": status, "platform": platform.platform(), "python": platform.python_version(),
-            "probed": probe, "checks": checks}
+            "probed": probe, "checks": checks, "privacy_mode": get_privacy_manager().status()}

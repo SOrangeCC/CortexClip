@@ -8,12 +8,24 @@ from threading import Event, RLock, Thread
 from ..asr.capture_asr import run_asr_for_capture
 from ..asr.capture_backends import configured_capture_asr_backend, create_capture_asr_backend
 from ..capture.runner import run_capture
+from ..privacy_mode import get_privacy_manager, is_global_privacy_enabled
 from ..vlm.indexer import index_session
 from ..vlm.local_vlm import VLMUnavailable, configured_vlm_backend, create_vlm_backend
 from .memory_pack import export_memory_pack, pack_path
 from .store import SessionReader
 
 logger = logging.getLogger(__name__)
+
+
+def _merge_terms(primary: tuple[str, ...], extra: tuple[str, ...]) -> tuple[str, ...]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in (*primary, *extra):
+        cleaned = str(item or "").strip()
+        if cleaned and cleaned.casefold() not in seen:
+            seen.add(cleaned.casefold())
+            merged.append(cleaned)
+    return tuple(merged)
 
 
 class Jobs:
@@ -53,10 +65,13 @@ class Jobs:
                 raise RuntimeError(f"Desktop capture is active for {self.capture_id}")
             if self.export_status(session_id)["state"] == "exporting" or self.download_active(session_id):
                 raise RuntimeError("Memory pack export is active")
+            shield_procs, shield_titles = get_privacy_manager().effective_exclusions()
+            merged_procs = _merge_terms(exclude_processes, shield_procs)
+            merged_titles = _merge_terms(exclude_window_titles, shield_titles)
             stop = Event()
             thread = Thread(target=self._record, args=(session_id, duration, interval, stop),
-                            kwargs={"exclude_processes": exclude_processes,
-                                    "exclude_window_titles": exclude_window_titles,
+                            kwargs={"exclude_processes": merged_procs,
+                                    "exclude_window_titles": merged_titles,
                                     "enable_asr": enable_asr},
                             name=f"capture:{session_id}", daemon=True)
             self.recordings[session_id] = dict(state="recording", enable_asr=enable_asr, stop=stop, thread=thread)
@@ -99,7 +114,7 @@ class Jobs:
         asr = None
         if enable_asr:
             asr_name = configured_capture_asr_backend()
-            if asr_name is None and configured_vlm_backend() == "openai":
+            if asr_name is None and (is_global_privacy_enabled() or configured_vlm_backend() == "openai"):
                 asr_name = "gemini"
             if asr_name:
                 try:

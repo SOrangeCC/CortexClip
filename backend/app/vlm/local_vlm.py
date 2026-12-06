@@ -54,6 +54,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence, Tuple, Union
 
+from ..privacy_mode import is_global_privacy_enabled, local_privacy_endpoint, local_privacy_model
+
 # --- environment -------------------------------------------------------------
 
 #: Base URL used when no endpoint is configured.  ``llama-server`` serves this
@@ -657,11 +659,14 @@ def normalize_endpoint(endpoint: Optional[str], *, allow_remote: bool = False) -
             f"unsupported VLM endpoint scheme {parsed.scheme!r}: {text}"
         )
     host = parsed.hostname or ""
-    if (
-        not allow_remote
-        and not _is_loopback_host(host)
-        and os.environ.get(ALLOW_REMOTE_ENV_VAR) != "1"
-    ):
+    effective_allow_remote = False if is_global_privacy_enabled() else (
+        allow_remote or os.environ.get(ALLOW_REMOTE_ENV_VAR) == "1"
+    )
+    if not effective_allow_remote and not _is_loopback_host(host):
+        if is_global_privacy_enabled():
+            raise VLMUnavailable(
+                f"Global Privacy Mode is enabled: refusing non-loopback endpoint {text!r}."
+            )
         raise VLMUnavailable(
             f"refusing non-loopback VLM endpoint {text!r}; this project is "
             "local-only. Set CORTEX_VLM_ALLOW_REMOTE=1 only if you really mean "
@@ -732,33 +737,41 @@ class OpenAICompatVLMBackend:
         sleep=time.sleep,
         prompt_builder=build_prompt,
     ) -> None:
-        raw_key = api_key if api_key is not None else os.environ.get(API_KEY_ENV_VAR)
-        stripped_key = str(raw_key).strip() if raw_key is not None else ""
-        self.api_key: Optional[str] = stripped_key or None
+        if is_global_privacy_enabled():
+            self.api_key: Optional[str] = None
+            try:
+                self.endpoint = normalize_endpoint(local_privacy_endpoint(), allow_remote=False)
+            except ValueError as exc:
+                raise VLMUnavailable(str(exc)) from exc
+            self.model = local_privacy_model()
+        else:
+            raw_key = api_key if api_key is not None else os.environ.get(API_KEY_ENV_VAR)
+            stripped_key = str(raw_key).strip() if raw_key is not None else ""
+            self.api_key: Optional[str] = stripped_key or None
 
-        configured = str(endpoint).strip() if endpoint is not None else ""
-        if not configured:
-            for name in ENDPOINT_ENV_VARS:
-                candidate = (os.environ.get(name) or "").strip()
-                if candidate:
-                    configured = candidate
+            configured = str(endpoint).strip() if endpoint is not None else ""
+            if not configured:
+                for name in ENDPOINT_ENV_VARS:
+                    candidate = (os.environ.get(name) or "").strip()
+                    if candidate:
+                        configured = candidate
+                        break
+            self.endpoint = normalize_endpoint(
+                configured or None,
+                allow_remote=bool(self.api_key),
+            )
+
+            resolved_model = ""
+            for candidate in (
+                model,
+                os.environ.get(SERVER_MODEL_ENV_VAR),
+                os.environ.get(MODEL_ENV_VAR),
+            ):
+                text = str(candidate or "").strip()
+                if text:
+                    resolved_model = text
                     break
-        self.endpoint = normalize_endpoint(
-            configured or None,
-            allow_remote=bool(self.api_key),
-        )
-
-        resolved_model = ""
-        for candidate in (
-            model,
-            os.environ.get(SERVER_MODEL_ENV_VAR),
-            os.environ.get(MODEL_ENV_VAR),
-        ):
-            text = str(candidate or "").strip()
-            if text:
-                resolved_model = text
-                break
-        self.model = resolved_model or "local-vlm"
+            self.model = resolved_model or "local-vlm"
 
         if timeout is None:
             raw_timeout = (os.environ.get(TIMEOUT_ENV_VAR) or "").strip()
@@ -1167,6 +1180,8 @@ _MOCK_ALIASES = frozenset({"mock", "fake", "offline"})
 
 def configured_vlm_backend() -> str | None:
     """Return the explicit mode or enable auto mode for a model, endpoint or key."""
+    if is_global_privacy_enabled():
+        return "openai"
     if mode := (os.environ.get(BACKEND_ENV_VAR) or "").strip():
         return mode
     config_keys = (MODEL_ENV_VAR, API_KEY_ENV_VAR, *ENDPOINT_ENV_VARS)
@@ -1198,6 +1213,13 @@ def create_vlm_backend(
     """
     if mock:
         return MockVLMBackend(frame_diff_score=frame_diff_score)
+
+    if is_global_privacy_enabled():
+        return OpenAICompatVLMBackend(
+            timeout=timeout,
+            max_tokens=max_new_tokens,
+            prompt_builder=prompt_builder,
+        )
 
     mode = str(backend or os.environ.get(BACKEND_ENV_VAR) or "auto").strip().lower()
     if mode in _MOCK_ALIASES:

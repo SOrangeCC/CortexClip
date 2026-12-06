@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..capture.session_store import resolve_media_path
+from ..privacy_mode import is_global_privacy_enabled
 from ..storage.paths import memory_db_path
 from .local_vlm import (
     EpisodicSummary,
@@ -543,6 +544,8 @@ def _describe(
 def _resolve_max_workers(max_workers: Optional[int]) -> int:
     if max_workers is not None:
         return max(1, int(max_workers))
+    if is_global_privacy_enabled():
+        return 2
     raw = (os.environ.get(CONCURRENCY_ENV_VAR) or "").strip()
     if raw:
         try:

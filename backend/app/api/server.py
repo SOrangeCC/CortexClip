@@ -22,14 +22,19 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
+from ..privacy_mode import get_privacy_manager
 from . import search
 from .jobs import Jobs
 from .memory_pack import pack_path
 from .privacy import delete_recent
 from .schemas import (
+    ChatRecallRequest,
     DeleteRecentRequest,
     HardwareDecayRequest,
     HardwareSessionRequest,
+    PrivacyModeRequest,
+    PrivacyShieldCustomAppRequest,
+    PrivacyShieldUpdateRequest,
     RecallRequest,
     RecordRequest,
     StarRequest,
@@ -652,6 +657,52 @@ def create_app(root: Path | None = None) -> FastAPI:
         with hardware_lock:
             decay_step = max(DECAY_STEP_MIN, min(DECAY_STEP_MAX, decay_step + body.delta))
             return {"decay_step": decay_step}
+
+    @app.get("/api/privacy-mode")
+    def privacy_mode_status():
+        return get_privacy_manager().status()
+
+    @app.post("/api/privacy-mode")
+    def privacy_mode_update(body: PrivacyModeRequest):
+        try:
+            return get_privacy_manager().set_enabled(
+                body.enabled,
+                auto_start=body.auto_start,
+                stop_server_on_disable=body.stop_server_on_disable,
+                model_path=body.model_path,
+                mmproj_path=body.mmproj_path,
+                shield_presets=body.shield_presets,
+                custom_apps=body.custom_apps,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.get("/api/privacy-shield")
+    def privacy_shield_status():
+        return get_privacy_manager().shield_status()
+
+    @app.put("/api/privacy-shield")
+    @app.post("/api/privacy-shield")
+    def privacy_shield_update(body: PrivacyShieldUpdateRequest):
+        try:
+            return get_privacy_manager().update_shield(
+                presets=body.presets,
+                custom_apps=body.custom_apps,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/privacy-shield/custom")
+    def privacy_shield_add_custom(body: PrivacyShieldCustomAppRequest):
+        return get_privacy_manager().update_shield(add_custom_app=body.app)
+
+    @app.delete("/api/privacy-shield/custom")
+    def privacy_shield_remove_custom(app: str = Query(..., min_length=1, max_length=160)):
+        return get_privacy_manager().update_shield(remove_custom_app=app)
+
+    @app.post("/api/recall/chat")
+    def recall_chat(body: ChatRecallRequest):
+        return search.recall_smart(body.query, body.events)
 
     return app
 

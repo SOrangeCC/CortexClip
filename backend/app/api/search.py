@@ -12,6 +12,7 @@ from datetime import datetime
 from collections import defaultdict
 from itertools import pairwise
 
+from ..privacy_mode import is_global_privacy_enabled, local_privacy_endpoint, local_privacy_model
 from ..vlm.local_vlm import (
     API_KEY_ENV_VAR,
     DEFAULT_RETRY_BACKOFF_SECONDS,
@@ -276,6 +277,11 @@ def recall(query: str, events: list[dict]) -> dict:
 
 
 def _resolve_recall_llm_config() -> tuple[str, str | None, str] | None:
+    if is_global_privacy_enabled():
+        try:
+            return normalize_endpoint(local_privacy_endpoint(), allow_remote=False), None, local_privacy_model()
+        except (VLMUnavailable, ValueError):
+            return None
     mode = configured_vlm_backend()
     api_key = (os.environ.get(API_KEY_ENV_VAR) or "").strip() or None
     base = ""
@@ -309,7 +315,7 @@ def recall_with_llm(
     sleep=time.sleep,
 ) -> dict | None:
     """Query the shared OpenAI-compatible Gemini endpoint for semantic memory recall."""
-    if not _norm(query) or not events:
+    if not _norm(query):
         return None
     config = _resolve_recall_llm_config()
     if config is None:
@@ -339,15 +345,17 @@ def recall_with_llm(
             f"title={ev.get('window_title','')} | summary={ev.get('summary','')} | kw={kw}{asr_part}"
         )
 
+    events_block = "\n".join(lines) if lines else "(当前会话暂无录制切片)"
     system_msg = (
         "You are CortexClip's episodic memory recall assistant. "
-        "Answer the user's question in concise Chinese strictly using the provided recorded events. "
+        "Answer the user's question in concise Chinese strictly using the provided recorded events "
+        "(or reply helpfully as the assistant when no events are recorded yet, with hits=[]). "
         "Return ONLY valid JSON with keys: "
         '"answer" (string, concise helpful answer referencing concrete time/app/summary; if no event matches, explain honestly), '
         '"hits" (array of up to 3 objects: {"event_id": int, "score": float 0..1, "reason": string}). '
         "Only cite event_id numbers that exist in the event list."
     )
-    user_msg = f"Recorded events:\n" + "\n".join(lines) + f"\n\nUser query: {query.strip()}"
+    user_msg = f"Recorded events:\n{events_block}\n\nUser query: {query.strip()}"
     payload = {
         "model": model,
         "messages": [
@@ -440,7 +448,11 @@ def recall_with_llm(
             clean_hits.append({"event_id": eid, "score": score, "reason": reason})
             if len(clean_hits) >= 3:
                 break
-    return {"answer": answer, "hits": clean_hits, "provider": "gemini"}
+    return {
+        "answer": answer,
+        "hits": clean_hits,
+        "provider": "local-gemma4" if is_global_privacy_enabled() else "gemini",
+    }
 
 
 def recall_smart(query: str, events: list[dict]) -> dict:
