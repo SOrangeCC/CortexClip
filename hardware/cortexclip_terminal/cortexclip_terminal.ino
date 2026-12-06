@@ -1,8 +1,8 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <Adafruit_NeoPixel.h>
 #include <BLE.h>  // Built-in Arduino-ESP32 4.x BLE device and server API.
 #include <U8g2lib.h>
+#include <esp32-hal-rmt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <math.h>
@@ -13,7 +13,7 @@
 #define LED_PIN 10
 #define NUM_LEDS 8
 
-constexpr uint8_t MAX_BRIGHTNESS = 40;
+constexpr uint8_t MAX_BRIGHTNESS = 96;
 constexpr int JOY_TRIGGER = 220;
 constexpr int JOY_RELEASE = 140;
 constexpr bool X_LEFT_IS_LOW = true, Y_UP_IS_LOW = true;
@@ -29,7 +29,6 @@ const BLEUUID NUS_TX("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");
 U8G2_SSD1309_128X64_NONAME0_F_4W_SW_SPI oled(
     U8G2_R0, /* clock */ 41, /* data */ 42, /* CS */ 4,
     /* DC */ 1, /* reset */ 2);
-Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 
 enum class Mode { Rec, DejaVu, Privacy, Sleep };
 enum class Direction { Neutral, Left, Right, Up, Down, Between };
@@ -49,8 +48,49 @@ QueueHandle_t updates;
 Status current;
 Feedback feedback = Feedback::None;
 uint32_t feedbackAt = 0;
-bool oledReady = false, bleReady = false, redraw = true;
+bool oledReady = false, bleReady = false, ledReady = false, redraw = true;
 int joyCenterX = 2048, joyCenterY = 2048;
+uint8_t ledBuf[NUM_LEDS][3] = {};
+rmt_data_t ledSymbols[NUM_LEDS * 24] = {};
+
+void setLed(int idx, int r, int g, int b) {
+  if (idx < 0 || idx >= NUM_LEDS) return;
+  const auto scale = [](int c) -> uint8_t {
+    return static_cast<uint8_t>((constrain(c, 0, 255) * MAX_BRIGHTNESS) / 255);
+  };
+  ledBuf[idx][0] = scale(g);  // WS2812B wire order: G, R, B
+  ledBuf[idx][1] = scale(r);
+  ledBuf[idx][2] = scale(b);
+}
+
+void fillLeds(int r, int g, int b) {
+  for (int i = 0; i < NUM_LEDS; ++i) setLed(i, r, g, b);
+}
+
+bool showLeds() {
+  if (!ledReady) return false;
+  size_t sym = 0;
+  for (int i = 0; i < NUM_LEDS; ++i) {
+    for (int ch = 0; ch < 3; ++ch) {
+      const uint8_t val = ledBuf[i][ch];
+      for (int bit = 7; bit >= 0; --bit) {
+        if (val & (1U << bit)) {
+          ledSymbols[sym].level0 = 1;
+          ledSymbols[sym].duration0 = 8;
+          ledSymbols[sym].level1 = 0;
+          ledSymbols[sym].duration1 = 4;
+        } else {
+          ledSymbols[sym].level0 = 1;
+          ledSymbols[sym].duration0 = 4;
+          ledSymbols[sym].level1 = 0;
+          ledSymbols[sym].duration1 = 8;
+        }
+        ++sym;
+      }
+    }
+  }
+  return rmtWrite(LED_PIN, ledSymbols, NUM_LEDS * 24, 100);
+}
 
 void calibrateJoystick() {
   long sumX = 0, sumY = 0;
@@ -289,37 +329,38 @@ void renderOled(uint32_t now) {
 }
 
 void renderLeds(uint32_t now) {
-  if (feedback == Feedback::Wiped) strip.fill(strip.Color(255, 0, 0));
-  else if (feedback == Feedback::Star) {
+  if (feedback == Feedback::Wiped) {
+    fillLeds(255, 0, 0);
+  } else if (feedback == Feedback::Star) {
     const int pulse = (now - feedbackAt) % 200 < 130 ? 255 : 80;
-    strip.fill(strip.Color(pulse, pulse * 3 / 5, 0));
+    fillLeds(pulse, pulse * 3 / 5, 0);
   } else {
     switch (current.mode) {
       case Mode::Rec: {
         const float phase = (now % 1800) * (2 * PI / 1800);
         for (int i = 0; i < NUM_LEDS; ++i) {
           const int level = 30 + lroundf(110 * (1 + sinf(phase - i * 2 * PI / NUM_LEDS)));
-          strip.setPixelColor(i, 0, level, level / 2);
+          setLed(i, 0, level, level / 2);
         }
         break;
       }
       case Mode::DejaVu: {
         const int beat = now % 740;
         const bool first = beat < 90, second = beat >= 190 && beat < 310;
-        strip.fill(strip.Color(first ? 240 : second ? 210 : 9, 0, first ? 210 : second ? 85 : 10));
+        fillLeds(first ? 240 : second ? 210 : 9, 0, first ? 210 : second ? 85 : 10);
         break;
       }
       case Mode::Privacy:
-        strip.fill(strip.Color(255, 0, 0));
+        fillLeds(255, 0, 0);
         break;
       case Mode::Sleep: {
         const int blue = 22 + lroundf(85 * (1 - cosf((now % 4400) * (2 * PI / 4400))));
-        strip.fill(strip.Color(0, blue / 12, blue));
+        fillLeds(0, blue / 12, blue);
         break;
       }
     }
   }
-  strip.show();
+  showLeds();
 }
 
 void setup() {
@@ -327,12 +368,17 @@ void setup() {
   analogReadResolution(12);
   pinMode(JOY_SW, INPUT_PULLUP);
   calibrateJoystick();
-  strip.begin();
-  strip.setBrightness(MAX_BRIGHTNESS);
-  strip.clear();
-  strip.show();
-  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d (8x NeoPixel) joyCenter=(%d,%d)\n",
+  ledReady = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_2, 10000000);
+  bool bootWrite = false;
+  if (ledReady) {
+    rmtSetEOT(LED_PIN, 0);
+    fillLeds(0, 220, 140);
+    bootWrite = showLeds();
+  }
+  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d (8x RMT) joyCenter=(%d,%d)\n",
                 JOY_X, JOY_Y, JOY_SW, LED_PIN, joyCenterX, joyCenterY);
+  Serial.printf("LED RMT init pin=%d: %s write=%s\n", LED_PIN, ledReady ? "OK" : "FAILED",
+                bootWrite ? "OK" : "FAILED");
   oledReady = oled.begin();
   Serial.printf("OLED SSD1309 init sequence %s\n", oledReady ? "OK" : "FAILED");
   if (oledReady) renderOled(millis());
@@ -376,8 +422,8 @@ void loop() {
     lastLog = now;
     const char *link = current.connected ? "connected" :
         (bleReady && advertising.isAdvertising() ? "advertising" : "idle");
-    Serial.printf("uptime=%lu ms OLED=%s BLE=%s sync=%u joy=(%d,%d)\n", (unsigned long)now,
-                  oledReady ? "init-ok" : "failed", link, current.received,
+    Serial.printf("uptime=%lu ms OLED=%s LED=%s BLE=%s sync=%u joy=(%d,%d)\n", (unsigned long)now,
+                  oledReady ? "init-ok" : "failed", ledReady ? "rmt-ok" : "failed", link, current.received,
                   analogRead(JOY_X), analogRead(JOY_Y));
   }
   delay(1);
