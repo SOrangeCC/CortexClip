@@ -1,5 +1,6 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <Adafruit_NeoPixel.h>
 #include <BLE.h>  // Built-in Arduino-ESP32 4.x BLE device and server API.
 #include <U8g2lib.h>
 #include <freertos/FreeRTOS.h>
@@ -9,14 +10,17 @@
 #define JOY_X 5
 #define JOY_Y 6
 #define JOY_SW 7
-#define LED_PIN 13
+#define LED_PIN 10
+#define NUM_LEDS 8
 
-constexpr bool LED_ACTIVE_LOW = false;
-constexpr int DEAD_LOW = 1500, DEAD_HIGH = 2600;
-constexpr int UP_END = 350;
+constexpr uint8_t MAX_BRIGHTNESS = 40;
+constexpr int JOY_TRIGGER = 220;
+constexpr int JOY_RELEASE = 140;
 constexpr bool X_LEFT_IS_LOW = true, Y_UP_IS_LOW = true;
-constexpr uint32_t HORIZONTAL_COOLDOWN_MS = 400;
-constexpr uint32_t FORGET_HOLD_MS = 500;
+constexpr uint32_t HORIZONTAL_COOLDOWN_MS = 220;
+constexpr uint32_t FORGET_HOLD_MS = 260;
+constexpr uint32_t AXIS_DEBOUNCE_MS = 16;
+constexpr uint32_t NEUTRAL_REARM_MS = 24;
 constexpr char DEVICE_NAME[] = "CortexClip-Terminal";
 const BLEUUID NUS("6E400001-B5A3-F393-E0A9-E50E24DCCA9E");
 const BLEUUID NUS_RX("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");
@@ -25,6 +29,7 @@ const BLEUUID NUS_TX("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");
 U8G2_SSD1309_128X64_NONAME0_F_4W_SW_SPI oled(
     U8G2_R0, /* clock */ 41, /* data */ 42, /* CS */ 4,
     /* DC */ 1, /* reset */ 2);
+Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
 
 enum class Mode { Rec, DejaVu, Privacy, Sleep };
 enum class Direction { Neutral, Left, Right, Up, Down, Between };
@@ -45,6 +50,20 @@ Status current;
 Feedback feedback = Feedback::None;
 uint32_t feedbackAt = 0;
 bool oledReady = false, bleReady = false, redraw = true;
+int joyCenterX = 2048, joyCenterY = 2048;
+
+void calibrateJoystick() {
+  long sumX = 0, sumY = 0;
+  for (int i = 0; i < 16; ++i) {
+    sumX += analogRead(JOY_X);
+    sumY += analogRead(JOY_Y);
+    delay(3);
+  }
+  const int avgX = static_cast<int>(sumX / 16);
+  const int avgY = static_cast<int>(sumY / 16);
+  joyCenterX = (avgX >= 800 && avgX <= 3300) ? avgX : 2048;
+  joyCenterY = (avgY >= 800 && avgY <= 3300) ? avgY : 2048;
+}
 
 void receiveStatus(BLECharacteristic &characteristic, const BLEConnInfo &) {
   size_t length = 0;
@@ -141,15 +160,14 @@ void action(const char *line, Feedback effect, uint32_t now) {
 }
 
 Direction direction(int rawX, int rawY) {
-  const int x = X_LEFT_IS_LOW ? rawX : 4095 - rawX;
-  const int y = Y_UP_IS_LOW ? rawY : 4095 - rawY;
-  const bool centerX = x >= DEAD_LOW && x <= DEAD_HIGH;
-  const bool centerY = y >= DEAD_LOW && y <= DEAD_HIGH;
-  if (centerX && centerY) return Direction::Neutral;
-  if (centerY) return x < DEAD_LOW ? Direction::Left : Direction::Right;
-  if (centerX && y <= UP_END) return Direction::Up;
-  if (centerX && y > DEAD_HIGH) return Direction::Down;
-  return Direction::Between;
+  const int dx = X_LEFT_IS_LOW ? (rawX - joyCenterX) : (joyCenterX - rawX);
+  const int dy = Y_UP_IS_LOW ? (rawY - joyCenterY) : (joyCenterY - rawY);
+  const int ax = abs(dx);
+  const int ay = abs(dy);
+  if (ax <= JOY_RELEASE && ay <= JOY_RELEASE) return Direction::Neutral;
+  if (ax < JOY_TRIGGER && ay < JOY_TRIGGER) return Direction::Between;
+  if (ax >= ay) return dx < 0 ? Direction::Left : Direction::Right;
+  return dy < 0 ? Direction::Up : Direction::Down;
 }
 
 void pollAxes(uint32_t now) {
@@ -164,10 +182,10 @@ void pollAxes(uint32_t now) {
   }
   const uint32_t held = now - since;
   if (next == Direction::Neutral) {
-    if (held >= 45) armed = true;
+    if (held >= NEUTRAL_REARM_MS) armed = true;
     return;
   }
-  if (!armed || held < 30 || next == Direction::Between) return;
+  if (!armed || held < AXIS_DEBOUNCE_MS || next == Direction::Between) return;
 
   switch (next) {
     case Direction::Up:
@@ -198,7 +216,7 @@ void pollSwitch(uint32_t now) {
     raw = down;
     changed = now;
   }
-  if (down == debounced || now - changed < 30) return;
+  if (down == debounced || now - changed < 18) return;
   debounced = down;
   if (down) pressedAt = now;
   else if (now - pressedAt <= 500) action("SLEEP\n", Feedback::None, now);
@@ -270,60 +288,51 @@ void renderOled(uint32_t now) {
   oled.sendBuffer();
 }
 
-void writeLed(uint8_t duty) {
-  analogWrite(LED_PIN, LED_ACTIVE_LOW ? static_cast<uint8_t>(255 - duty) : duty);
-}
-
-void renderLed(uint32_t now) {
-  uint8_t level = 0;
-  if (feedback == Feedback::Wiped) {
-    level = ((now - feedbackAt) % 160 < 80) ? 255 : 0;
-  } else if (feedback == Feedback::Star) {
-    level = ((now - feedbackAt) % 240 < 120) ? 255 : 24;
-  } else if (!current.connected) {
-    // Standby BLE advertising beacon: gentle short blip every 2.2s.
-    level = (now % 2200 < 160) ? 72 : 6;
+void renderLeds(uint32_t now) {
+  if (feedback == Feedback::Wiped) strip.fill(strip.Color(255, 0, 0));
+  else if (feedback == Feedback::Star) {
+    const int pulse = (now - feedbackAt) % 200 < 130 ? 255 : 80;
+    strip.fill(strip.Color(pulse, pulse * 3 / 5, 0));
   } else {
     switch (current.mode) {
       case Mode::Rec: {
-        const uint32_t period = static_cast<uint32_t>(2200 - current.salience * 12);
-        const float phase = (now % period) * (2.0f * PI / period);
-        level = static_cast<uint8_t>(16 + lroundf(92.0f * (1.0f + sinf(phase))));
+        const float phase = (now % 1800) * (2 * PI / 1800);
+        for (int i = 0; i < NUM_LEDS; ++i) {
+          const int level = 30 + lroundf(110 * (1 + sinf(phase - i * 2 * PI / NUM_LEDS)));
+          strip.setPixelColor(i, 0, level, level / 2);
+        }
         break;
       }
       case Mode::DejaVu: {
-        const uint32_t beat = now % 740;
-        if (beat < 90) level = 255;
-        else if (beat >= 190 && beat < 310) level = 220;
-        else level = 0;
+        const int beat = now % 740;
+        const bool first = beat < 90, second = beat >= 190 && beat < 310;
+        strip.fill(strip.Color(first ? 240 : second ? 210 : 9, 0, first ? 210 : second ? 85 : 10));
         break;
       }
       case Mode::Privacy:
-        level = 255;
+        strip.fill(strip.Color(255, 0, 0));
         break;
       case Mode::Sleep: {
-        const float phase = (now % 4400) * (2.0f * PI / 4400.0f);
-        level = static_cast<uint8_t>(8 + lroundf(61.0f * (1.0f - cosf(phase))));
+        const int blue = 22 + lroundf(85 * (1 - cosf((now % 4400) * (2 * PI / 4400))));
+        strip.fill(strip.Color(0, blue / 12, blue));
         break;
       }
     }
   }
-  writeLed(level);
+  strip.show();
 }
 
 void setup() {
   Serial.begin(115200);  // UART0 via the DevKit's USB/UART bridge.
   analogReadResolution(12);
   pinMode(JOY_SW, INPUT_PULLUP);
-  pinMode(LED_PIN, OUTPUT);
-  for (int i = 0; i < 2; ++i) {
-    writeLed(255);
-    delay(120);
-    writeLed(0);
-    delay(100);
-  }
-  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d\n",
-                JOY_X, JOY_Y, JOY_SW, LED_PIN);
+  calibrateJoystick();
+  strip.begin();
+  strip.setBrightness(MAX_BRIGHTNESS);
+  strip.clear();
+  strip.show();
+  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d (8x NeoPixel) joyCenter=(%d,%d)\n",
+                JOY_X, JOY_Y, JOY_SW, LED_PIN, joyCenterX, joyCenterY);
   oledReady = oled.begin();
   Serial.printf("OLED SSD1309 init sequence %s\n", oledReady ? "OK" : "FAILED");
   if (oledReady) renderOled(millis());
@@ -361,14 +370,15 @@ void loop() {
     redraw = false;
     lastFrame = now;
     if (oledReady) renderOled(now);
-    renderLed(now);
+    renderLeds(now);
   }
   if (now - lastLog >= 500) {
     lastLog = now;
     const char *link = current.connected ? "connected" :
         (bleReady && advertising.isAdvertising() ? "advertising" : "idle");
-    Serial.printf("uptime=%lu ms OLED=%s BLE=%s sync=%u\n", (unsigned long)now,
-                  oledReady ? "init-ok" : "failed", link, current.received);
+    Serial.printf("uptime=%lu ms OLED=%s BLE=%s sync=%u joy=(%d,%d)\n", (unsigned long)now,
+                  oledReady ? "init-ok" : "failed", link, current.received,
+                  analogRead(JOY_X), analogRead(JOY_Y));
   }
   delay(1);
 }
