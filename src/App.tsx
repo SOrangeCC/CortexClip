@@ -27,13 +27,15 @@ import { MemoryGraph } from './components/graph/MemoryGraph'
 import { ConsolidateModal } from './components/modals/ConsolidateModal'
 import { DejaVuToast } from './components/modals/DejaVuToast'
 import { RecallSidebar } from './components/sidebar/RecallSidebar'
+import { DEMO_PHRASES } from './lib/speech'
 import { ForgetSlider } from './components/wave/ForgetSlider'
 import { WaveLegend, WaveTimeline } from './components/wave/WaveTimeline'
 
 export default function App() {
   const { toasts, push, dismiss } = useToasts()
   const [view, setView] = useState<ViewKey>('home')
-  const [panel, setPanel] = useState<DeskPanel>(null)
+  const isRecallDemo = window.frameElement?.getAttribute('data-entry') === 'recall-demo'
+  const [panel, setPanel] = useState<DeskPanel>(isRecallDemo ? 'recall' : null)
   const [allEvents, setAllEvents] = useState(false)
   const liveWasActive = useRef(false)
   const [mock, setMock] = useState(true)
@@ -41,8 +43,8 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(initialTheme)
   const ev = useEvents(push, mock)
   const context = useMemo(
-    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision, compact: ev.compact }),
-    [mock, ev.sessionId, ev.revision, ev.compact],
+    () => ({ mock, sessionId: ev.sessionId, revision: ev.revision, compact: ev.compact, offlineDemo: isRecallDemo }),
+    [mock, ev.sessionId, ev.revision, ev.compact, isRecallDemo],
   )
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
@@ -181,7 +183,11 @@ export default function App() {
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
   const openEvent = (id: number) => { ev.setSelectedId(id); setPanel('detail') }
   const changeView = (next: ViewKey) => { setPanel(null); setView(next) }
-  const closePanel = () => setPanel(null)
+  const closePanel = () => {
+    if (!isRecallDemo) setPanel(null)
+    else if (panel === 'detail') setPanel('recall')
+    else window.parent.postMessage('cortexclip:close-terminal', '*')
+  }
   const titles = { detail: '记忆详情', recall: '记忆召回', attention: '注意力偏好', settings: '终端设置', demo: '案例导览' }
   const sleepDisabled = !mock && (ev.loading || Boolean(ev.loadError) || !ev.sessionId)
 
@@ -240,7 +246,8 @@ export default function App() {
             event={ev.selected} liveSessionId={ev.sessionId} mock={mock} exportAllowed={!ev.modeLocked && !ev.loading}
             onToggleStar={id => void ev.toggleStar(id)} onNotify={msg => push('success', msg)}/>}
         </section>}
-        {panel === 'recall' && <RecallSidebar chatOnly attention={ev.attention} messages={recall.messages} busy={recall.busy}
+        {panel === 'recall' && <RecallSidebar chatOnly initialQuery={isRecallDemo && recall.messages.length === 1 ? DEMO_PHRASES[0] : ''}
+          attention={ev.attention} messages={recall.messages} busy={recall.busy}
           events={ev.events} onAsk={q => void recall.ask(q)} onClear={recall.clear} onLocate={goTimeline} onNotice={onNotice}/>}
         {panel === 'attention' && (ev.loading ? <WorkspaceSkeleton /> : <AttentionBars items={ev.attention}/>)}
         {panel === 'demo' && <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => changeView('graph')}/>}

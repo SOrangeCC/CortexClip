@@ -51,7 +51,18 @@ const hitsOf = (events: MemoryEvent[], spec: Array<[number, number, string]>): R
 
 // 三条路演演示问句使用精确剧本，保证回答稳定、命中卡片可一键定位
 function scripted(q: string, events: MemoryEvent[]): RecallResult | null {
-  if (/红色报错前|报错前.*网页|哪个网页/.test(q)) {
+  if (/报错之?前/.test(q) && /网页|页面/.test(q)) {
+    const errors = events.filter(e => e.kind === 'traceback' || e.kind === 'traceback2')
+    const error = /首次|第一次/.test(q) ? errors[0] : errors[errors.length - 1]
+    if (!error) return { answer: '当前会话里还没有报错记录。', hits: [] }
+    const page = events.slice(0, events.indexOf(error)).reverse().find(e => e.app === 'Edge' || e.app === 'Bilibili')
+    if (!page) return { answer: `${recordingTime(error)} 的报错之前，这段会话没有记录到浏览的网页。`, hits: [] }
+    return {
+      answer: `${recordingTime(error)} 报错前，你最后浏览的是「${page.window_title}」。这条记录保存在 ${recordingTime(page)}。`,
+      hits: [{ event_id: page.event_id, score: 0.96, reason: '报错前最后一条网页浏览记录' }],
+    }
+  }
+  if (/哪个网页/.test(q)) {
     const hits = hitsOf(events, [
       [3, 0.93, '标题含 CUDA OOM，与红色报错同主题，且紧接首次报错之后打开'],
       [4, 0.74, '随后查阅的 PyTorch 显存管理文档，属于同一排查链'],

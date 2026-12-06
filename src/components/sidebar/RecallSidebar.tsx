@@ -14,6 +14,7 @@ import './recall-layout.css'
 
 interface Props {
   chatOnly?: boolean
+  initialQuery?: string
   attention: AttentionItem[]
   messages: ChatMsg[]
   busy: boolean
@@ -24,8 +25,8 @@ interface Props {
   onNotice: (msg: string) => void
 }
 
-export function RecallSidebar({ chatOnly = false, attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
-  const [input, setInput] = useState('')
+export function RecallSidebar({ chatOnly = false, initialQuery = '', attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
+  const [input, setInput] = useState(initialQuery)
   const [justAnswered, setJustAnswered] = useState(false)
   const prevCountRef = useRef(messages.length)
   const historyRef = useRef<HTMLDivElement>(null)

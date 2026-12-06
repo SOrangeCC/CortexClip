@@ -31,7 +31,7 @@ const getCtor = (): RecognitionCtor | null => {
 export const speechSupported = (): boolean => getCtor() !== null
 
 export const DEMO_PHRASES = [
-  '刚才红色报错前我在看哪个网页？',
+  '刚才红色报错前，我在看哪个网页？',
   '之前查的显存不足参数怎么改的？',
   '帮我找回刚才 B 站视频里提到的优化结论',
 ]

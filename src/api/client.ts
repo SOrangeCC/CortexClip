@@ -110,7 +110,7 @@ function post(body: unknown): RequestInit {
   return { method: 'POST', body: JSON.stringify(body) }
 }
 
-export type MemoryContext = { mock: boolean; sessionId: string | null; compact?: boolean }
+export type MemoryContext = { mock: boolean; sessionId: string | null; compact?: boolean; offlineDemo?: boolean }
 
 function query<T>(context: MemoryContext, live: (sessionId: string) => Promise<T>, mock: () => T): Promise<T> {
   if (context.mock) return Promise.resolve(mock())
@@ -195,6 +195,7 @@ export const api = {
   mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
   recall: async (context: MemoryContext, text: string): Promise<RecallResult> => {
+    if (context.mock && context.offlineDemo) return mockBackend.recall(text)
     if (!context.mock) {
       if (!context.sessionId) return Promise.reject(new ApiError(404, '请先选择或录制一个会话'))
       return sessionHttp<RecallResult>(context.sessionId, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000)
