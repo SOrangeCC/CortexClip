@@ -12,4 +12,4 @@ available from the terminal and from the desktop window.
 
 #: Single source of truth for the version.  ``pyproject.toml`` reads this value
 #: (``[tool.setuptools.dynamic] version``); nothing else carries a copy.
-__version__ = "0.1.0-alpha"
+__version__ = "2.0.0"

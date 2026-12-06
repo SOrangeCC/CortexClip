@@ -8,7 +8,7 @@ screen keyframes, audio, a SQLite timeline, candidate windows, a human review
 pass, transcripts, clips, and editor interchange files. Everything runs on the
 machine; there is no account, network service, or cloud upload in the core.
 
-> **Status: `0.1.0-alpha` prototype skeleton.** The capture layer, data model,
+> **Status: `2.0.0` prototype skeleton.** The capture layer, data model,
 > storage, pipeline, review package, export writers, CLI, and a four-page
 > PySide6 shell exist. There is no capture UI yet, no Bilibili integration, and
 > no automatic highlight model. Candidate windows are supplied as JSON.

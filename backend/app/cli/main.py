@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="workspace root containing processed/ (default: current directory)",
     )
     parser.add_argument(
-        "--version", action="version", version="cortex-clip 0.1.0-alpha",
+        "--version", action="version", version="cortex-clip 2.0.0",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
