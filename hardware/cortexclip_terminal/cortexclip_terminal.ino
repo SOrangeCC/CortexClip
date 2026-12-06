@@ -2,7 +2,6 @@
 #include <ArduinoJson.h>
 #include <BLE.h>  // Built-in Arduino-ESP32 4.x BLE device and server API.
 #include <U8g2lib.h>
-#include <esp32-hal-rmt.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <math.h>
@@ -10,10 +9,10 @@
 #define JOY_X 5
 #define JOY_Y 6
 #define JOY_SW 7
-#define LED_PIN 10
-#define NUM_LEDS 8
+#define LED_PIN 13
+#define LED_PIN_ALT 10
 
-constexpr uint8_t MAX_BRIGHTNESS = 96;
+constexpr bool LED_ACTIVE_LOW = false;
 constexpr int JOY_TRIGGER = 220;
 constexpr int JOY_RELEASE = 140;
 constexpr bool X_LEFT_IS_LOW = true, Y_UP_IS_LOW = true;
@@ -48,49 +47,8 @@ QueueHandle_t updates;
 Status current;
 Feedback feedback = Feedback::None;
 uint32_t feedbackAt = 0;
-bool oledReady = false, bleReady = false, ledReady = false, redraw = true;
+bool oledReady = false, bleReady = false, redraw = true;
 int joyCenterX = 2048, joyCenterY = 2048;
-uint8_t ledBuf[NUM_LEDS][3] = {};
-rmt_data_t ledSymbols[NUM_LEDS * 24] = {};
-
-void setLed(int idx, int r, int g, int b) {
-  if (idx < 0 || idx >= NUM_LEDS) return;
-  const auto scale = [](int c) -> uint8_t {
-    return static_cast<uint8_t>((constrain(c, 0, 255) * MAX_BRIGHTNESS) / 255);
-  };
-  ledBuf[idx][0] = scale(g);  // WS2812B wire order: G, R, B
-  ledBuf[idx][1] = scale(r);
-  ledBuf[idx][2] = scale(b);
-}
-
-void fillLeds(int r, int g, int b) {
-  for (int i = 0; i < NUM_LEDS; ++i) setLed(i, r, g, b);
-}
-
-bool showLeds() {
-  if (!ledReady) return false;
-  size_t sym = 0;
-  for (int i = 0; i < NUM_LEDS; ++i) {
-    for (int ch = 0; ch < 3; ++ch) {
-      const uint8_t val = ledBuf[i][ch];
-      for (int bit = 7; bit >= 0; --bit) {
-        if (val & (1U << bit)) {
-          ledSymbols[sym].level0 = 1;
-          ledSymbols[sym].duration0 = 8;
-          ledSymbols[sym].level1 = 0;
-          ledSymbols[sym].duration1 = 4;
-        } else {
-          ledSymbols[sym].level0 = 1;
-          ledSymbols[sym].duration0 = 4;
-          ledSymbols[sym].level1 = 0;
-          ledSymbols[sym].duration1 = 8;
-        }
-        ++sym;
-      }
-    }
-  }
-  return rmtWrite(LED_PIN, ledSymbols, NUM_LEDS * 24, 100);
-}
 
 void calibrateJoystick() {
   long sumX = 0, sumY = 0;
@@ -328,57 +286,64 @@ void renderOled(uint32_t now) {
   oled.sendBuffer();
 }
 
-void renderLeds(uint32_t now) {
+void writeLed(uint8_t duty) {
+  const uint8_t out = LED_ACTIVE_LOW ? static_cast<uint8_t>(255 - duty) : duty;
+  analogWrite(LED_PIN, out);
+  analogWrite(LED_PIN_ALT, out);
+}
+
+void renderLed(uint32_t now) {
+  uint8_t level = 0;
   if (feedback == Feedback::Wiped) {
-    fillLeds(255, 0, 0);
+    level = ((now - feedbackAt) % 160 < 80) ? 255 : 0;
   } else if (feedback == Feedback::Star) {
-    const int pulse = (now - feedbackAt) % 200 < 130 ? 255 : 80;
-    fillLeds(pulse, pulse * 3 / 5, 0);
+    level = ((now - feedbackAt) % 220 < 110) ? 255 : 0;
+  } else if (!current.connected) {
+    // Unmistakable BLE advertising beacon on both GPIO 13 and GPIO 10.
+    level = (now % 1600 < 220) ? 220 : 20;
   } else {
     switch (current.mode) {
       case Mode::Rec: {
-        const float phase = (now % 1800) * (2 * PI / 1800);
-        for (int i = 0; i < NUM_LEDS; ++i) {
-          const int level = 30 + lroundf(110 * (1 + sinf(phase - i * 2 * PI / NUM_LEDS)));
-          setLed(i, 0, level, level / 2);
-        }
+        const uint32_t period = static_cast<uint32_t>(2200 - current.salience * 12);
+        const float phase = (now % period) * (2.0f * PI / period);
+        level = static_cast<uint8_t>(24 + lroundf(103.0f * (1.0f + sinf(phase))));
         break;
       }
       case Mode::DejaVu: {
-        const int beat = now % 740;
-        const bool first = beat < 90, second = beat >= 190 && beat < 310;
-        fillLeds(first ? 240 : second ? 210 : 9, 0, first ? 210 : second ? 85 : 10);
+        const uint32_t beat = now % 740;
+        if (beat < 90) level = 255;
+        else if (beat >= 190 && beat < 310) level = 220;
+        else level = 0;
         break;
       }
       case Mode::Privacy:
-        fillLeds(255, 0, 0);
+        level = 255;
         break;
       case Mode::Sleep: {
-        const int blue = 22 + lroundf(85 * (1 - cosf((now % 4400) * (2 * PI / 4400))));
-        fillLeds(0, blue / 12, blue);
+        const float phase = (now % 4400) * (2.0f * PI / 4400.0f);
+        level = static_cast<uint8_t>(12 + lroundf(64.0f * (1.0f - cosf(phase))));
         break;
       }
     }
   }
-  showLeds();
+  writeLed(level);
 }
 
 void setup() {
   Serial.begin(115200);  // UART0 via the DevKit's USB/UART bridge.
   analogReadResolution(12);
   pinMode(JOY_SW, INPUT_PULLUP);
-  calibrateJoystick();
-  ledReady = rmtInit(LED_PIN, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_2, 10000000);
-  bool bootWrite = false;
-  if (ledReady) {
-    rmtSetEOT(LED_PIN, 0);
-    fillLeds(0, 220, 140);
-    bootWrite = showLeds();
+  pinMode(LED_PIN, OUTPUT);
+  pinMode(LED_PIN_ALT, OUTPUT);
+  for (int i = 0; i < 2; ++i) {
+    writeLed(255);
+    delay(150);
+    writeLed(0);
+    delay(120);
   }
-  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d (8x RMT) joyCenter=(%d,%d)\n",
-                JOY_X, JOY_Y, JOY_SW, LED_PIN, joyCenterX, joyCenterY);
-  Serial.printf("LED RMT init pin=%d: %s write=%s\n", LED_PIN, ledReady ? "OK" : "FAILED",
-                bootWrite ? "OK" : "FAILED");
+  calibrateJoystick();
+  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d+%d (PWM) joyCenter=(%d,%d)\n",
+                JOY_X, JOY_Y, JOY_SW, LED_PIN, LED_PIN_ALT, joyCenterX, joyCenterY);
   oledReady = oled.begin();
   Serial.printf("OLED SSD1309 init sequence %s\n", oledReady ? "OK" : "FAILED");
   if (oledReady) renderOled(millis());
@@ -416,14 +381,14 @@ void loop() {
     redraw = false;
     lastFrame = now;
     if (oledReady) renderOled(now);
-    renderLeds(now);
+    renderLed(now);
   }
   if (now - lastLog >= 500) {
     lastLog = now;
     const char *link = current.connected ? "connected" :
         (bleReady && advertising.isAdvertising() ? "advertising" : "idle");
-    Serial.printf("uptime=%lu ms OLED=%s LED=%s BLE=%s sync=%u joy=(%d,%d)\n", (unsigned long)now,
-                  oledReady ? "init-ok" : "failed", ledReady ? "rmt-ok" : "failed", link, current.received,
+    Serial.printf("uptime=%lu ms OLED=%s LED=pwm-ok BLE=%s sync=%u joy=(%d,%d)\n", (unsigned long)now,
+                  oledReady ? "init-ok" : "failed", link, current.received,
                   analogRead(JOY_X), analogRead(JOY_Y));
   }
   delay(1);
