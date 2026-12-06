@@ -1,0 +1,53 @@
+/*! From Uiverse.io by bhaveshxrawat - https://uiverse.io/bhaveshxrawat/dangerous-quail-58
+ * MIT License, Copyright (c) bhaveshxrawat (Bhavesh Rawat)
+ * From Uiverse.io by adamgiebl - https://uiverse.io/adamgiebl/new-lionfish-4
+ * MIT License, Copyright (c) adamgiebl (Adam Giebl)
+ * From Uiverse.io by AatreyuShau - https://uiverse.io/AatreyuShau/breezy-turkey-82
+ * MIT License, Copyright (c) AatreyuShau (Rusty) */
+.studio-feature.cc-desk-rotating-card { background: #07182e }
+.cc-desk-rotating-card::before {
+  content: '';
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  width: clamp(90px, 20%, 145px);
+  height: max(900px, 160%);
+  background: linear-gradient(180deg, rgb(0,183,255), rgb(255,48,255));
+  animation: cc-desk-edge-spin 3s linear infinite;
+}
+@keyframes cc-desk-edge-spin {
+  from { transform: translate(-50%,-50%) rotate(0deg) }
+  to { transform: translate(-50%,-50%) rotate(360deg) }
+}
+.studio-feature.cc-desk-gradient-card {
+  background: linear-gradient(144deg, #af40ff, #5b42f3 50%, #00ddeb);
+  box-shadow: 0 15px 30px -5px rgb(151 65 252 / .2);
+}
+.cc-desk-feature-surface {
+  position: absolute;
+  inset: 5px;
+  border-radius: calc(var(--desk-radius) - 5px);
+  overflow: hidden;
+  isolation: isolate;
+  z-index: -1;
+  pointer-events: none;
+}
+.cc-desk-rotating-card .cc-desk-feature-surface { background: linear-gradient(115deg, #07182e 12%, #172339 64%, #27283a) }
+.cc-desk-gradient-card .cc-desk-feature-surface { background: radial-gradient(ellipse at 90% 100%, #292e51 0%, transparent 72%), rgb(5,6,45) }
+.cc-desk-terrain {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  opacity: .76;
+  mix-blend-mode: screen;
+  mask-image: linear-gradient(105deg, transparent 5%, #0008 38%, black 72%);
+}
+.cc-desk-feature-surface .studio-wave-art, .cc-desk-feature-surface .studio-orbit-art { z-index: 0 }
+@media (max-width: 600px) {
+  .cc-desk-terrain { opacity: .47 }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-desk-rotating-card::before { animation: none; transform: translate(-50%,-50%) rotate(48deg) }
+}

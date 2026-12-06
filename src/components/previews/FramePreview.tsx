@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from 'react'
+import { useState, type ReactElement } from 'react'
 import type { EventKind, MemoryEvent } from '../../types'
 import { Traceback2Preview, EditPreview, ScalePreview } from './CodePreviews'
 import { DocsPreview } from './DocsPreview'
@@ -30,14 +30,11 @@ interface Props {
   mock?: boolean
 }
 
-// 真实 frame_path 图片加载失败时，自动回退到事件专属的高保真 SVG 预览，页面永远没有裂图
 export function FramePreview({ event, className = '', mock = true }: Props) {
   const src = mock ? '' : event.frame_path
-  const [broken, setBroken] = useState(!src)
-
-  useEffect(() => {
-    setBroken(!src)
-  }, [src])
+  const [result, setResult] = useState<{ src: string; ok: boolean } | null>(null)
+  const loaded = result?.src === src && result.ok
+  const broken = result?.src === src && !result.ok
 
   const Fallback = BY_KIND[event.kind]
 
@@ -45,13 +42,16 @@ export function FramePreview({ event, className = '', mock = true }: Props) {
     <div className={`relative overflow-hidden bg-void ${className}`}>
       {src && !broken && (
         <img
+          key={src}
           src={src}
           alt={event.window_title}
-          className="absolute inset-0 z-10 h-full w-full object-cover"
-          onError={() => setBroken(true)}
+          className={`absolute inset-0 z-10 h-full w-full object-cover ${loaded ? '' : 'invisible'}`}
+          onLoad={() => setResult({ src, ok: true })}
+          onError={() => setResult({ src, ok: false })}
           draggable={false}
         />
       )}
+      {src && !broken && !loaded && <div className="studio-image-placeholder absolute inset-0" role="status" aria-label="正在加载截图" />}
       {mock ? (
         <div className="absolute inset-0"><Fallback /></div>
       ) : (!src || broken) && (

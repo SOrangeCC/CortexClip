@@ -23,9 +23,10 @@ export function GraphCard({ event, orbit, onJump, onClose, onReplay, replayLabel
   const kind = KIND_LABEL[event.kind]
   return (
     <section className="cc-sky-card" aria-label={`${kind}记忆卡`}>
-      <div className="cc-node-card-inner">
+      <div className="cc-node-card-inner cc-node-console">
         <header className="cc-node-card-header">
           <span><FileText size={13} aria-hidden="true" />{kind}</span>
+          <i className="cc-node-console-dots" aria-hidden="true" />
           <time>{recordingTime(event)}</time>
           <button type="button" onClick={onClose} aria-label="关闭记忆卡"><X size={16} /></button>
         </header>

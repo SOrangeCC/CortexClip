@@ -103,7 +103,9 @@ export function SlicePlayer({ event, accent, mock }: Props) {
         <Volume2 size={13} className="text-label2" />
       </div>
 
-      <div ref={subsRef} className="scroll-thin min-h-[64px] flex-1 space-y-0.5 overflow-y-auto rounded-[12px] bg-fill p-1.5">
+      {event.asr.length > 0 && <details className="studio-transcript">
+        <summary>语音转写 <span>{event.asr.length} 条</span></summary>
+        <div ref={subsRef} className="scroll-thin min-h-[64px] flex-1 space-y-0.5 overflow-y-auto rounded-[12px] bg-fill p-1.5">
         {event.asr.map((l, i) => (
           <button
             key={`${l.t}-${i}`}
@@ -114,7 +116,8 @@ export function SlicePlayer({ event, accent, mock }: Props) {
             <span>{l.text}</span>
           </button>
         ))}
-      </div>
+        </div>
+      </details>}
     </div>
   )
 }

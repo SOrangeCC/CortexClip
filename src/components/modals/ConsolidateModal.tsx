@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { ArrowRight, BedDouble, CheckSquare, Copy, Square, X } from 'lucide-react'
+import { ArrowRight, CheckSquare, Copy, Square } from 'lucide-react'
 import { MemoryLoader } from '../MemoryLoader'
+import { WorkspaceDialog } from '../WorkspaceDialog'
+import { WorkspaceSkeleton } from '../WorkspaceSkeleton'
 import type { ConsolidateResult } from '../../types'
 import { consolidationMarkdown } from '../../lib/consolidate'
 import { useEasedNumber } from '../../lib/useEased'
@@ -60,24 +62,15 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
   const stats = data?.compression_stats
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-6 backdrop-blur-md" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="glass-strong animate-fadeUp relative flex max-h-full w-full max-w-[880px] flex-col overflow-hidden rounded-[28px]">
-        <div className="flex items-center justify-between border-b-[0.5px] border-sep px-5 py-3.5">
-          <div className="flex items-center gap-2 text-[15px] font-semibold text-label">
-            <BedDouble size={17} strokeWidth={1.8} className="text-label2" />
-            模拟睡眠巩固 · 海马体回放与记忆提炼
-          </div>
-          <button onClick={onClose} aria-label="关闭" className="flex h-6 w-6 items-center justify-center rounded-full bg-fill text-label2 transition-colors hover:bg-fillstrong hover:text-label">
-            <X size={13} />
-          </button>
-        </div>
+    <WorkspaceDialog title="睡眠巩固" onClose={onClose} wide>
 
         {busy || !data || !stats ? (
-          <div className="flex flex-col items-center gap-3 py-24 text-[13px] text-label2">
-            <MemoryLoader>正在回放采集片段，提炼高价值情景记忆…</MemoryLoader>
+          <div className="flex flex-col items-center gap-3 py-6 text-[14px] text-label2">
+            <MemoryLoader>正在整理记忆片段…</MemoryLoader>
+            <WorkspaceSkeleton kind="report" label="正在生成巩固报告" />
           </div>
         ) : (
-          <div className="scroll-thin min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+          <div className="space-y-6">
             <div className="grid grid-cols-3 items-center gap-3">
               <Metric label="原始采集" value={stats.raw_frames} unit="帧" color={C.slate} />
               <Metric label="提炼长期记忆" value={stats.memories} unit="条" color={C.violet} />
@@ -85,7 +78,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
             </div>
 
             <section>
-              <div className="label-dim mb-2">因果回顾日志 · 点击时间锚点回到对应时刻</div>
+              <h3 className="mb-3 text-base font-semibold">事件回顾</h3>
               <ol className="relative space-y-3 border-l border-sep pl-5">
                 {data.storyline.map((s) => (
                   <li key={s.event_id} className="relative">
@@ -104,7 +97,7 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
             </section>
 
             <section>
-              <div className="label-dim mb-2">自动提取的待办事项（Action Items）</div>
+              <h3 className="mb-3 text-base font-semibold">待办事项</h3>
               <div className="space-y-1.5">
                 {data.todos.map((t) => {
                   const on = done.has(t.id)
@@ -128,7 +121,6 @@ export function ConsolidateModal({ open, busy, data, onClose, onJump, onNotify }
             </button>
           </div>
         )}
-      </div>
-    </div>
+    </WorkspaceDialog>
   )
 }

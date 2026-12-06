@@ -1,4 +1,8 @@
-import { ArrowUp, Search } from 'lucide-react'
+/*! From Uiverse.io by Lakshay-art - https://uiverse.io/Lakshay-art/curvy-earwig-22
+ * MIT License, Copyright (c) Lakshay-art (Lakshay Gupta) */
+import { useId } from 'react'
+import { ArrowUp } from 'lucide-react'
+import './recall-input.css'
 
 interface Props {
   value: string
@@ -6,29 +10,30 @@ interface Props {
   busy: boolean
 }
 
-// 搜索框：iOS 搜索栏样式（灰色填充胶囊，左侧放大镜，右侧圆形发送钮）
 export function RecallInput({ value, onChange, busy }: Props) {
+  const gradient = 'cc-recall-search-' + useId().replace(/:/g, '')
   return (
-    <div className="relative min-w-0 flex-1">
-      <Search size={14} strokeWidth={2} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-label2" />
-      <input
-        type="text"
-        aria-label="检索情景记忆"
-        placeholder="描述想找回的画面或对话…"
-        autoComplete="off"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-9 w-full rounded-full bg-fill pl-8 pr-10 text-[13px] text-label outline-none placeholder:text-label3 focus-visible:ring-2 focus-visible:ring-accent/70"
-      />
-      <button
-        type="submit"
-        aria-label="发送查询"
-        title="发送查询"
-        disabled={busy || !value.trim()}
-        className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full bg-accent text-white transition-opacity disabled:opacity-30"
-      >
-        <ArrowUp size={15} strokeWidth={2.4} />
-      </button>
+    <div className="cc-recall-search">
+      <div aria-hidden="true" className="cc-search-grid" />
+      <div aria-hidden="true" className="cc-search-layer cc-search-glow" />
+      {[0, 1, 2].map(i => <div key={i} aria-hidden="true" className="cc-search-layer cc-search-shadow" />)}
+      <div aria-hidden="true" className="cc-search-layer cc-search-white" />
+      <div aria-hidden="true" className="cc-search-layer cc-search-border" />
+      <div className="cc-search-field">
+        <input type="text" name="memoryQuery" aria-label="检索情景记忆" placeholder="描述想找回的画面或对话…"
+          autoComplete="off" value={value} onChange={e => onChange(e.target.value)} />
+        <i aria-hidden="true" className="cc-search-end-mask" />
+        <i aria-hidden="true" className="cc-search-pink-mask" />
+        <svg className="cc-search-lens" width="24" height="24" viewBox="0 0 24 24" fill="none" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <defs><linearGradient id={gradient} gradientTransform="rotate(50)"><stop stopColor="#f8e7f8" /><stop offset=".5" stopColor="#b6a9b7" /></linearGradient></defs>
+          <circle cx="11" cy="11" r="8" stroke={`url(#${gradient})`} />
+          <path d="M16.65 16.65 22 22" stroke="#998b9a" />
+        </svg>
+        <i aria-hidden="true" className="cc-search-submit-border" />
+        <button type="submit" aria-label="发送查询" title="发送查询" disabled={busy || !value.trim()}>
+          <ArrowUp size={21} strokeWidth={1.8} />
+        </button>
+      </div>
     </div>
   )
 }

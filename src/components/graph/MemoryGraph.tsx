@@ -5,11 +5,13 @@ import { api, apiErrorMessage, type MemoryContext } from '../../api/client'
 import { useSize } from '../../lib/useSize'
 import { clamp } from '../../lib/theme'
 import { AnchoredGraphCard } from './AnchoredGraphCard'
+import { NeuralBackdrop } from '../NeuralBackdrop'
 import { RotationButton, useAtlasMotion, useAtlasTween } from './atlasMotion'
 import { CHART_SIZE, useForceLayout } from './useForceLayout'
 import { skyTexture } from './starfield'
 import { useAtlasFullscreen } from './AtlasFullscreen'
 import { OrbitAtlas } from './OrbitAtlas'
+import { WorkspaceSkeleton } from '../WorkspaceSkeleton'
 import { placeStarLabels, STAR_LABEL_FONT } from './starLabels'
 import { SolidStar } from './SolidStar'
 import { RelationCallout, RelationLine, relationKey } from './RelationLine'
@@ -45,6 +47,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
   const svgRef = useRef<SVGSVGElement>(null)
   const [graph, setGraph] = useState<GraphData>({ nodes: [], edges: [] })
   const [graphError, setGraphError] = useState('')
+  const [graphLoading, setGraphLoading] = useState(context.mock || Boolean(context.sessionId))
   const [graphAttempt, setGraphAttempt] = useState(0)
   const [view, setView] = useState<View>(INITIAL)
   const [angle, setAngle] = useState(0)
@@ -134,13 +137,14 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
   useEffect(() => {
     if (!context.mock && !context.sessionId) return
     let alive = true
+    setGraphLoading(true)
     setGraphError('')
     void api.graph(context).then(g => { if (alive) setGraph(g) }).catch((error: unknown) => {
       if (!alive) return
       setGraph({ nodes: [], edges: [] })
       setGraphError(apiErrorMessage(error))
       stopReplay()
-    })
+    }).finally(() => { if (alive) setGraphLoading(false) })
     return () => { alive = false }
   }, [context, idKey, graphAttempt, stopReplay])
   useEffect(() => {
@@ -328,6 +332,7 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
 
   const preview = (
     <>
+      {!expanded && <NeuralBackdrop variant="atlas" />}
       <header className="cc-sky-header">
         <div><h2>情景联想星图</h2>
           {graphError ? <p role="alert">{graphError} <button type="button" className="underline" onClick={() => setGraphAttempt(v => v + 1)}>重试</button></p>
@@ -356,11 +361,11 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
             </radialGradient>
           </defs>
           <g clipPath={`url(#${uid}-disc)`} onPointerDown={e => start(e, null)}>
-            <circle cx={cx} cy={cy} r={radius} fill="#0b121f" />
+            <circle cx={cx} cy={cy} r={radius} fill="#0b121f" fillOpacity=".24" />
             <g transform={`translate(${cx-radius} ${cy-radius}) scale(${scale})`}>
               <g transform={`translate(${view.tx} ${view.ty}) scale(${view.k})`}>
                 <rect x={(-view.tx)/view.k} y={(-view.ty)/view.k} width={CHART_SIZE/view.k} height={CHART_SIZE/view.k}
-                  fill={`url(#${uid}-field)`} pointerEvents="none" />
+                  fill={`url(#${uid}-field)`} opacity=".78" pointerEvents="none" />
               </g>
             </g>
             <g stroke="#ddd3ad" strokeOpacity=".23" strokeWidth=".7" pointerEvents="none">
@@ -425,7 +430,8 @@ export function MemoryGraph({ events, context, selectedId, onSelect, onReplaySta
           </g>
           <circle cx={cx} cy={cy} r={radius} fill="none" stroke="#b5ad91" strokeOpacity=".56" strokeWidth=".8" pointerEvents="none" />
         </svg>
-        <SemanticScale zoom={view.k} group={group} onChange={switchLevel} />
+        {graphLoading && !graph.nodes.length ? <div className="studio-graph-loading"><WorkspaceSkeleton kind="plot" label="正在读取记忆关联"/></div> :
+          <SemanticScale zoom={view.k} group={group} onChange={switchLevel} />}
         {edgeHint && !relation && hoverId === null && <div className="cc-edge-hint">{edgeHint}</div>}
         {!expanded && relation && relationA && relationB && <RelationCallout relation={relation} width={w} height={h}
           a={{ x: offsetX + relationA.x * chartScale, y: offsetY + relationA.y * chartScale }}

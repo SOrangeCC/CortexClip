@@ -4,6 +4,7 @@ import type { GraphData, GraphEdge, MemoryEvent } from '../../types'
 import { clamp } from '../../lib/theme'
 import { useSize } from '../../lib/useSize'
 import { AnchoredGraphCard } from './AnchoredGraphCard'
+import { NeuralBackdrop } from '../NeuralBackdrop'
 import { RotationButton, useAtlasMotion, useAtlasTween } from './atlasMotion'
 import { CHART_SIZE, initialChartPosition, type SimNode } from './useForceLayout'
 import { HOME_ORBIT, dragPosition, drawAtlasSky, memoryPosition, projectPoint, rotateOrbit, type Orbit, type Vec3 } from './atlasSpace'
@@ -326,6 +327,7 @@ export function OrbitAtlas({ graph, layout, events, selectedId, autoRotate, onTo
   return (
     <div ref={sceneRef} className="cc-orbit-scene" role="dialog" aria-modal="true" aria-label="全屏情景联想星图">
       <canvas ref={skyRef} className="cc-orbit-sky" aria-hidden="true" />
+      <NeuralBackdrop variant="atlas" />
       <svg ref={svgRef} className="cc-orbit-map" width="100%" height="100%" tabIndex={0} role="group"
         aria-label="三维记忆星图，方向键旋转，Tab 选择星点或连线，回车查看" onKeyDown={keys}
         onPointerDown={start} onPointerMove={move} onPointerUp={end}

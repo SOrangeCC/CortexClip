@@ -1,6 +1,8 @@
 import { AlertTriangle, CheckCircle2, Info, XCircle, X } from 'lucide-react'
 import type { ToastMsg, ToastTone } from '../types'
 import { C } from '../lib/theme'
+import { createPortal } from 'react-dom'
+import { useLayoutEffect, useState } from 'react'
 
 interface Props {
   toasts: ToastMsg[]
@@ -15,8 +17,10 @@ const TONE: Record<ToastTone, { color: () => string; Icon: typeof Info }> = {
 }
 
 export function ToastHost({ toasts, onDismiss }: Props) {
-  return (
-    <div className="pointer-events-none fixed left-1/2 top-[68px] z-[70] flex -translate-x-1/2 flex-col items-center gap-2">
+  const [dialog, setDialog] = useState<HTMLDialogElement | null>(null)
+  useLayoutEffect(() => { setDialog(document.querySelector<HTMLDialogElement>('.studio-dialog[open]')) })
+  const notices = (
+    <div aria-live="polite" className="pointer-events-none fixed left-1/2 top-[68px] z-[70] flex max-w-[94vw] -translate-x-1/2 flex-col items-center gap-2">
       {toasts.map((t) => {
         const { color: toneColor, Icon } = TONE[t.tone]
         const color = toneColor()
@@ -35,4 +39,5 @@ export function ToastHost({ toasts, onDismiss }: Props) {
       })}
     </div>
   )
+  return dialog?.isConnected ? createPortal(notices, dialog) : notices
 }

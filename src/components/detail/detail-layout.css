@@ -1,0 +1,29 @@
+.clip-entry { display:grid; gap:24px; color:var(--desk-text,rgb(var(--label))) }
+.clip-entry-head { display:grid; gap:9px }
+.clip-entry-meta { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; color:var(--desk-muted); font-size:13px; font-variant-numeric:tabular-nums }
+.clip-entry-meta > span:first-child { font-weight:650; color:var(--desk-accent) }
+.clip-entry-head h3 { margin:0; overflow-wrap:anywhere; font-weight:640; font-size:clamp(21px,2vw,29px); line-height:1.4; letter-spacing:-.03em }
+.clip-entry-grid { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); align-items:start; gap:clamp(20px,3vw,36px) }
+.clip-player, .clip-reading { min-width:0 }
+.clip-player .scroll-thin { max-height:155px; min-height:0; }
+.clip-player .scroll-thin:empty { display:none }
+.clip-player .scroll-thin button { padding:7px 9px; font-size:13px; line-height:1.55 }
+.clip-reading { display:grid; align-content:start; justify-items:start; gap:18px }
+.clip-reading h4 { font-size:17px; font-weight:640; margin-bottom:8px }
+.clip-reading p { font-size:15px; line-height:1.85; overflow-wrap:anywhere }
+.clip-keywords { display:flex; flex-wrap:wrap; gap:7px }
+.clip-keywords li { font-size:13px; line-height:1.5; border-radius:6px; padding:3px 8px; background:var(--desk-bg); color:var(--desk-muted) }
+.clip-star { display:inline-flex; align-items:center; gap:8px; border-radius:10px; font-size:14px; font-weight:600; padding:9px 13px; color:var(--desk-accent); background:var(--desk-wash); border:1px solid var(--desk-line) }
+.clip-star[aria-pressed=true] { border-color:var(--desk-accent) }
+.clip-folds { border-top:1px solid var(--desk-line) }
+.clip-folds > details { border-bottom:1px solid var(--desk-line) }
+.clip-folds summary { list-style:none; display:flex; align-items:center; gap:11px; padding:14px 4px; cursor:pointer; font-size:15px; font-weight:570 }
+.clip-folds summary::-webkit-details-marker { display:none }
+.clip-folds summary > svg:first-child { color:var(--desk-muted) }
+.clip-chevron { margin-left:auto; color:var(--desk-muted) }
+.clip-folds details[open] .clip-chevron { transform:rotate(180deg) }
+.clip-fold-body { padding:2px 4px 16px }
+.clip-analysis-line { margin-bottom:12px; color:var(--desk-muted); font-size:14px }
+.clip-empty { padding:24px; color:var(--desk-muted) }
+@media(hover:hover) { .clip-star:hover, .clip-folds summary:hover { color:var(--desk-accent) } }
+@media(max-width:680px) { .clip-entry { gap:18px } .clip-entry-grid { grid-template-columns:minmax(0,1fr) } .clip-reading { gap:12px } }

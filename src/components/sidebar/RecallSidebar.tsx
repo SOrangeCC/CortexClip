@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CornerDownLeft, Trash2 } from 'lucide-react'
+import { ChevronDown, CornerDownLeft, Trash2 } from 'lucide-react'
 import type { MemoryEvent } from '../../types'
 import type { AttentionItem } from '../../lib/attention'
 import type { ChatMsg } from '../../state/useRecall'
@@ -9,9 +9,11 @@ import { AttentionBars } from './AttentionBars'
 import { HitCard } from './HitCard'
 import { MicButton } from './MicButton'
 import { RecallInput } from './RecallInput'
-import { MemoryLoader } from '../MemoryLoader'
+import { WorkspaceSkeleton } from '../WorkspaceSkeleton'
+import './recall-layout.css'
 
 interface Props {
+  chatOnly?: boolean
   attention: AttentionItem[]
   messages: ChatMsg[]
   busy: boolean
@@ -22,16 +24,16 @@ interface Props {
   onNotice: (msg: string) => void
 }
 
-export function RecallSidebar({ attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
+export function RecallSidebar({ chatOnly = false, attention, messages, busy, events, onAsk, onClear, onLocate, onNotice }: Props) {
   const [input, setInput] = useState('')
   const [justAnswered, setJustAnswered] = useState(false)
-  const historyRef = useRef<HTMLDivElement>(null)
   const prevCountRef = useRef(messages.length)
-  const byId = new Map(events.map((e) => [e.event_id, e]))
+  const historyRef = useRef<HTMLDivElement>(null)
+  const byId = new Map(events.map(e => [e.event_id, e]))
 
   useEffect(() => {
     const history = historyRef.current
-    history?.scrollTo({ top: history.scrollHeight, behavior: 'smooth' })
+    if (history) history.scrollTop = history.scrollHeight
   }, [messages])
 
   useEffect(() => {
@@ -54,61 +56,36 @@ export function RecallSidebar({ attention, messages, busy, events, onAsk, onClea
   }
 
   return (
-    <aside className="cc-recall-pane bar flex min-h-0 shrink-0 flex-col gap-3.5 border-l-[0.5px] border-sep">
-      <AttentionBars items={attention} />
-
-      <div className="flex items-center justify-between">
-        <h2 className="flex items-center gap-1.5 text-[13px] font-semibold text-label">
-          <CortexLogo size={26} mood={assistantMood} className="shrink-0" />
-          模糊语义召回
-        </h2>
-        <button type="button" onClick={onClear} title="清空对话" aria-label="清空对话" className="rounded-full p-1.5 text-label2 hover:bg-fill hover:text-label">
-          <Trash2 size={13} strokeWidth={1.8} />
-        </button>
-      </div>
-
-      <div ref={historyRef} className="cc-chat-log scroll-thin -mr-1 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
-        {messages.map((m) =>
-          m.role === 'user' ? (
-            <div key={m.id} className="animate-fadeUp flex justify-end">
-              <div className="max-w-[88%] rounded-[18px] rounded-br-[5px] bg-accent px-3.5 py-2 text-[13px] leading-snug text-white">{m.text}</div>
-            </div>
-          ) : (
-            <div key={m.id} className="animate-fadeUp space-y-2">
-              <div className="max-w-[94%] rounded-[18px] rounded-bl-[5px] bg-bubble px-3.5 py-2.5">
-                {m.pending ? <MemoryLoader>正在检索相关记忆…</MemoryLoader> : <p className="text-[13px] leading-relaxed text-label">{m.text}</p>}
-              </div>
-              {m.hits && m.hits.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="label-dim">命中 {m.hits.length} 条记忆</div>
-                  {m.hits.map((h) => (
-                    <HitCard key={h.event_id} hit={h} event={byId.get(h.event_id)} onLocate={onLocate} />
-                  ))}
-                </div>
-              )}
-            </div>
-          ),
-        )}
-      </div>
-
-      <div className="flex flex-col gap-1.5">
-        {DEMO_PHRASES.map((q) => (
-          <button key={q} type="button" disabled={busy} onClick={() => send(q)} className="chip w-full justify-start rounded-[12px] px-3 py-1.5 text-left text-[12.5px] disabled:opacity-50">
-            <CornerDownLeft size={12} className="shrink-0 text-label2" />
-            {q}
-          </button>
+    <aside className={chatOnly ? 'recall-conversation' : 'cc-recall-pane bar recall-conversation'} aria-label="召回对话">
+      {!chatOnly && <AttentionBars items={attention}/>}
+      <div ref={historyRef} className="recall-history scroll-thin" role="log" aria-label="对话记录">
+        {messages.map(m => m.role === 'user' ? (
+          <div key={m.id} className="recall-user"><p>{m.text}</p></div>
+        ) : (
+          <div key={m.id} className="recall-reply">
+            {m.pending ? <WorkspaceSkeleton label="正在检索相关记忆"/> : <p>{m.text}</p>}
+            {m.hits && m.hits.length > 0 && <details className="recall-hits" open>
+              <summary>相关记忆 · {m.hits.length}<ChevronDown size={15}/></summary>
+              <div>{m.hits.map(h => <HitCard key={h.event_id} hit={h} event={byId.get(h.event_id)} onLocate={onLocate}/>)}</div>
+            </details>}
+          </div>
         ))}
       </div>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          send(input)
-        }}
-        className="cc-composer flex items-center gap-2.5"
-      >
-        <RecallInput value={input} onChange={setInput} busy={busy} />
-        <MicButton disabled={busy} onText={setInput} onSubmit={send} onNotice={onNotice} />
+      <div className="recall-actions">
+        <CortexLogo size={26} mood={assistantMood} className="shrink-0" />
+        <details className="recall-prompts">
+          <summary>试试这些问题<ChevronDown size={15}/></summary>
+          <div>{DEMO_PHRASES.map(q => <button key={q} type="button" disabled={busy} onClick={() => send(q)}>
+            <CornerDownLeft size={14}/>{q}
+          </button>)}</div>
+        </details>
+        <button className="recall-clear" type="button" onClick={onClear} disabled={messages.length <= 1} title="清空对话" aria-label="清空对话">
+          <Trash2 size={16}/>
+        </button>
+      </div>
+      <form onSubmit={e => { e.preventDefault(); send(input) }} className="cc-composer recall-composer">
+        <RecallInput value={input} onChange={setInput} busy={busy}/>
+        <MicButton disabled={busy} onText={setInput} onSubmit={send} onNotice={onNotice}/>
       </form>
     </aside>
   )

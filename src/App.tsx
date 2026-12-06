@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Mic, Minimize2 } from 'lucide-react'
+import { Activity, ChevronDown, Mic, Minimize2, SlidersHorizontal } from 'lucide-react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
 import { decayStepToForgetPos } from './lib/forgetting'
 import { DEJAVU_SOURCE_ID } from './data/goldenEvents'
@@ -10,11 +10,19 @@ import { useHint } from './state/useHint'
 import { useRecall } from './state/useRecall'
 import { useToasts } from './state/useToasts'
 import { DemoBar } from './components/DemoBar'
-import type { MascotMood } from './components/CortexLogo'
 import { ToastHost } from './components/ToastHost'
 import { TopBar, type ViewKey } from './components/TopBar'
 import { EventDetail } from './components/detail/EventDetail'
-import { MemoryLoader } from './components/MemoryLoader'
+import { MemoryDesk, EventList, type DeskPanel } from './components/MemoryDesk'
+import { WorkspaceDialog } from './components/WorkspaceDialog'
+import { NeuralBackdrop } from './components/NeuralBackdrop'
+import { WorkspaceSkeleton } from './components/WorkspaceSkeleton'
+import { AttentionBars } from './components/sidebar/AttentionBars'
+import { ThemeSwitch } from './components/ThemeSwitch'
+import { ModeSwitch } from './components/ModeSwitch'
+import { SettingSwitch } from './components/SettingSwitch'
+import type { MascotMood } from './components/CortexLogo'
+import { PrivacyShield } from './components/PrivacyShield'
 import { MemoryGraph } from './components/graph/MemoryGraph'
 import { ConsolidateModal } from './components/modals/ConsolidateModal'
 import { DejaVuToast } from './components/modals/DejaVuToast'
@@ -24,7 +32,10 @@ import { WaveLegend, WaveTimeline } from './components/wave/WaveTimeline'
 
 export default function App() {
   const { toasts, push, dismiss } = useToasts()
-  const [view, setView] = useState<ViewKey>('timeline')
+  const [view, setView] = useState<ViewKey>('home')
+  const [panel, setPanel] = useState<DeskPanel>(null)
+  const [allEvents, setAllEvents] = useState(false)
+  const liveWasActive = useRef(false)
   const [mock, setMock] = useState(true)
   const [graphSel, setGraphSel] = useState<number | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(initialTheme)
@@ -58,8 +69,17 @@ export default function App() {
   }, [context])
 
   useEffect(() => {
+    if (mock && !liveWasActive.current) return
+    liveWasActive.current = !mock
     void api.hardwareSelectSession(mock ? null : ev.sessionId).catch(() => {})
   }, [mock, ev.sessionId])
+
+  useEffect(() => {
+    if (window.parent !== window) window.parent.postMessage('cortexclip:terminal-ready', '*')
+  }, [])
+  useEffect(() => { setAllEvents(false) }, [mock, ev.sessionId])
+  useEffect(() => { if (sleep.open) setPanel(null) }, [sleep.open])
+  useEffect(() => { window.scrollTo(0, 0) }, [view])
 
   useEffect(() => {
     if (mock) {
@@ -136,6 +156,7 @@ export default function App() {
     (id: number) => {
       setView('timeline')
       ev.jumpTo(id)
+      setPanel('detail')
     },
     [ev],
   )
@@ -151,12 +172,18 @@ export default function App() {
   }
 
   const triggerHint = () => {
+    setPanel(null)
     setView('timeline')
     if (ev.selectedId === DEJAVU_SOURCE_ID) void hint.trigger(DEJAVU_SOURCE_ID)
     else ev.jumpTo(DEJAVU_SOURCE_ID)
   }
 
   const onNotice = useCallback((msg: string) => push('info', msg), [push])
+  const openEvent = (id: number) => { ev.setSelectedId(id); setPanel('detail') }
+  const changeView = (next: ViewKey) => { setPanel(null); setView(next) }
+  const closePanel = () => setPanel(null)
+  const titles = { detail: '记忆详情', recall: '记忆召回', attention: '注意力偏好', settings: '终端设置', demo: '案例导览' }
+  const sleepDisabled = !mock && (ev.loading || Boolean(ev.loadError) || !ev.sessionId)
 
   const mascotMood: MascotMood = sleep.open
     ? 'sleep'
@@ -169,35 +196,63 @@ export default function App() {
           : 'calm'
 
   return (
-    <div className="app-bg relative flex h-screen w-screen flex-col overflow-hidden text-label">
-      <TopBar
-        view={view}
-        onView={setView}
-        recording={ev.recording}
-        elapsed={ev.elapsed}
-        onRecord={ev.toggleRecording}
-        onConsolidate={() => void sleep.run()}
-        blacklist={ev.blacklist}
-        onToggleBlacklist={ev.toggleBlacklist}
-        onForget={ev.forgetRecent}
-        recordState={ev.recordState}
-        recordBusy={ev.recordBusy}
-        forgetBusy={ev.forgetBusy}
-        liveSessionId={ev.sessionId}
-        liveLoading={ev.loading || Boolean(ev.loadError)}
-        modeLocked={ev.modeLocked}
-        mock={mock}
-        onMode={changeMode}
-        theme={theme}
-        onTheme={changeTheme}
-        mascotMood={mascotMood}
-      />
+    <div className="studio-shell">
+      <NeuralBackdrop variant="workspace" />
+      <TopBar mascotMood={mascotMood} view={view} onView={changeView} onSettings={() => setPanel('settings')} mock={mock}
+        recording={ev.recording} elapsed={ev.elapsed} onRecord={ev.toggleRecording}
+        recordState={ev.recordState} recordBusy={ev.recordBusy} forgetBusy={ev.forgetBusy}
+        liveLoading={ev.loading || Boolean(ev.loadError)} modeLocked={ev.modeLocked} />
+      {!mock && ev.loadError && panel !== 'settings' && <div role="alert" className="studio-issue">
+        <span>{ev.loadError}</span><button onClick={() => setPanel('settings')}>打开会话设置</button>
+      </div>}
+      {view === 'home' && <MemoryDesk events={ev.events} loading={ev.loading} mock={mock}
+        onTimeline={() => changeView('timeline')} onGraph={() => changeView('graph')} onPanel={setPanel}
+        sleepDisabled={sleepDisabled} onConsolidate={() => void sleep.run()} onOpenEvent={openEvent} />}
 
-      <div className="cc-workspace relative z-10 flex min-h-0 flex-1">
-        <main className="cc-main flex min-w-0 flex-1 flex-col gap-3">
-          {mock && <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => setView('graph')} />}
-          {!mock && (
-            <div className="glass flex shrink-0 flex-wrap items-center gap-2 rounded-[14px] px-3 py-2 text-[12px]">
+      {view === 'timeline' && <main className="studio-page studio-timeline">
+        <div className="studio-page-head"><div><h1>记忆时间轴</h1><p>{mock ? '演示会话' : '本地会话'} <span>·</span> {ev.events.length} 个情景切片</p></div>
+          <button className="studio-subtle" onClick={() => setPanel('recall')}>召回记忆</button></div>
+        <section className="studio-chart-surface" aria-label="脑电波记忆时间轴">
+          <div className="studio-section-head"><h2><Activity size={19}/>脑电波</h2><WaveLegend /></div>
+          <div className="studio-wave-viewport">{ev.loading ? <WorkspaceSkeleton kind="plot" /> :
+            <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
+          <details className="studio-decay"><summary><SlidersHorizontal size={16}/>遗忘时间模拟<ChevronDown size={16}/></summary>
+            <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
+          </details>
+        </section>
+        <section className="studio-event-section"><div className="studio-section-head"><h2>情景切片</h2>
+          {ev.events.length > 4 && <button className="studio-link" aria-expanded={allEvents} onClick={() => setAllEvents(!allEvents)}>
+            {allEvents ? '收起列表' : '查看全部 ' + ev.events.length + ' 条'} <ChevronDown size={15}/></button>}</div>
+          <div className="studio-list-surface">{ev.loading ? <WorkspaceSkeleton /> : ev.events.length ?
+            <EventList events={(allEvents ? ev.events : ev.events.slice(-4)).slice().reverse()} mock={mock} onOpen={openEvent}/> :
+            <p className="studio-empty">会话中还没有记忆片段。</p>}</div>
+        </section>
+      </main>}
+      {view === 'graph' && <main className="studio-page studio-atlas" aria-label="联想星图">
+        {ev.loading ? <WorkspaceSkeleton kind="plot" label="正在读取星图"/> :
+          <MemoryGraph key={mock ? 'mock' : ev.sessionId ?? 'live'} events={ev.events} context={context}
+            selectedId={graphSel} onSelect={setGraphSel} onReplayStation={ev.setSelectedId} onJump={goTimeline}/>}
+      </main>}
+
+      {panel && <WorkspaceDialog key={panel} title={titles[panel]} wide={panel === 'detail'} onClose={closePanel}>
+        {panel === 'detail' && <section className="cc-detail">
+          {ev.loading ? <WorkspaceSkeleton kind="report" /> : <EventDetail key={ev.revision}
+            event={ev.selected} liveSessionId={ev.sessionId} mock={mock} exportAllowed={!ev.modeLocked && !ev.loading}
+            onToggleStar={id => void ev.toggleStar(id)} onNotify={msg => push('success', msg)}/>}
+        </section>}
+        {panel === 'recall' && <RecallSidebar chatOnly attention={ev.attention} messages={recall.messages} busy={recall.busy}
+          events={ev.events} onAsk={q => void recall.ask(q)} onClear={recall.clear} onLocate={goTimeline} onNotice={onNotice}/>}
+        {panel === 'attention' && (ev.loading ? <WorkspaceSkeleton /> : <AttentionBars items={ev.attention}/>)}
+        {panel === 'demo' && <DemoBar onTrigger={triggerHint} onJumpOom={() => goTimeline(DEJAVU_SOURCE_ID)} onOpenGraph={() => changeView('graph')}/>}
+        {panel === 'settings' && <div className="studio-settings-body">
+          <div className="studio-setting-row"><span>数据来源</span><ModeSwitch mock={mock} onChange={changeMode} disabled={ev.modeLocked}/></div>
+          <div className="studio-setting-row"><span>界面外观</span><ThemeSwitch theme={theme} onChange={changeTheme}/></div>
+          <div className="studio-setting-row"><span>采集隐私</span>
+            <PrivacyShield mock={mock} blacklist={ev.blacklist} onToggle={ev.toggleBlacklist} onForget={ev.forgetRecent}
+              liveSessionId={ev.sessionId} recording={ev.recording || ev.recordBusy || ev.recordState === 'stopping' || ev.recordState === 'indexing'}
+              forgetBusy={ev.forgetBusy} liveLoading={ev.loading || Boolean(ev.loadError)} />
+          </div>
+          {!mock && <div className="studio-session-options">
               <label htmlFor="live-session" className="text-label2">录制会话</label>
               <select
                 id="live-session"
@@ -219,88 +274,17 @@ export default function App() {
               <button type="button" className="btn" disabled={ev.loading || ev.modeLocked} onClick={() => void ev.reload()}>
                 刷新
               </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={ev.enableAsr}
-                disabled={ev.loading || ev.modeLocked}
-                onClick={() => ev.setEnableAsr((v) => !v)}
-                title="语音转写默认关闭以加快停止录制后的索引速度；需要逐句字幕时可开启（复用云端 Gemini 配置）"
-                className={`btn disabled:opacity-60 ${ev.enableAsr ? 'btn-tint-purple' : ''}`}
-              >
-                <Mic size={13} strokeWidth={1.8} />
-                {ev.enableAsr ? '语音转写 开' : '语音转写 关'}
-              </button>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={ev.compact}
-                disabled={ev.loading || ev.modeLocked}
-                onClick={() => ev.setCompact((v) => !v)}
-                title="自动将相邻的低记忆强度片段与相似内容无损合并，减少杂乱条目（已加星标与高显著关键帧始终保留）"
-                className={`btn disabled:opacity-60 ${ev.compact ? 'btn-tint-purple' : ''}`}
-              >
-                <Minimize2 size={13} strokeWidth={1.8} />
-                {ev.compact ? '记忆压缩 开' : '记忆压缩 关'}
-              </button>
+              <SettingSwitch label="语音转写" icon={Mic} checked={ev.enableAsr}
+                disabled={ev.loading || ev.modeLocked} onChange={ev.setEnableAsr}
+                title="为录制内容生成逐句字幕，使用当前的 Gemini 配置" />
+              <SettingSwitch label="记忆压缩" icon={Minimize2} checked={ev.compact}
+                disabled={ev.loading || ev.modeLocked} onChange={ev.setCompact}
+                title="自动合并相邻的低强度记忆，并保留星标记忆和高显著关键帧" />
               {ev.loadError && <span role="alert" className="text-coral">{ev.loadError}</span>}
-            </div>
-          )}
-
-          {view === 'timeline' ? (
-            <>
-              <section className="cc-timeline glass flex min-h-[236px] flex-[0.92] flex-col rounded-[20px] p-4">
-                <div className="cc-timeline-head mb-2 flex items-start justify-between gap-4">
-                  <div>
-                    <h1 className="text-[17px] font-semibold tracking-tight text-label">脑电波记忆时间轴</h1>
-                    <p className="mb-2 mt-0.5 text-[12px] text-label2">
-                      共 {ev.events.length} 个情景切片 · 点击高亮节点查看细节 · 左右两侧与星图、召回联动
-                    </p>
-                    <WaveLegend />
-                  </div>
-                  <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
-                </div>
-                <div className="cc-wave-plot min-h-0 flex-1">
-                  {ev.loading ? (
-                    <div className="flex h-full items-center justify-center"><MemoryLoader>正在读取本地记忆…</MemoryLoader></div>
-                  ) : (
-                    <WaveTimeline events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={ev.setSelectedId} />
-                  )}
-                </div>
-              </section>
-              <section className="cc-detail min-h-0 flex-1">
-                <EventDetail
-                  key={ev.revision}
-                  event={ev.selected}
-                  liveSessionId={ev.sessionId}
-                  mock={mock}
-                  exportAllowed={!ev.modeLocked && !ev.loading}
-                  onToggleStar={(id) => void ev.toggleStar(id)}
-                  onNotify={(m) => push('success', m)}
-                />
-              </section>
-            </>
-          ) : (
-            <section className="cc-graph glass min-h-0 flex-1 rounded-[20px]">
-              <MemoryGraph key={mock ? 'mock' : ev.sessionId ?? 'live'} events={ev.events} context={context}
-                selectedId={graphSel} onSelect={setGraphSel} onReplayStation={ev.setSelectedId} onJump={goTimeline} />
-            </section>
-          )}
-        </main>
-
-        <RecallSidebar
-          attention={ev.attention}
-          messages={recall.messages}
-          busy={recall.busy}
-          events={ev.events}
-          onAsk={(q) => void recall.ask(q)}
-          onClear={recall.clear}
-          onLocate={goTimeline}
-          onNotice={onNotice}
-        />
-      </div>
-
-      <ConsolidateModal open={sleep.open} busy={sleep.busy} data={sleep.data} onClose={sleep.close} onJump={jumpFromSleep} onNotify={(m) => push('success', m)} />
+          </div>}
+        </div>}
+      </WorkspaceDialog>}
+      <ConsolidateModal open={sleep.open} busy={sleep.busy} data={sleep.data} onClose={sleep.close} onJump={jumpFromSleep} onNotify={m => push('success', m)} />
       <DejaVuToast hint={hint.hint} seq={hint.seq} onJump={jumpFromHint} onClose={hint.dismiss} />
       <ToastHost toasts={toasts} onDismiss={dismiss} />
     </div>
