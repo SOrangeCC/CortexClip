@@ -75,6 +75,14 @@ html:has(.studio-dialog[open]), html:has(.cc-sky-panel[data-expanded="true"]) { 
 .studio-timeline .studio-page-head { margin-bottom: 28px }
 .studio-chart-surface { padding: var(--desk-row) }
 .studio-wave-viewport { height: clamp(180px, 26vh, 290px); margin-block: 18px }
+.cc-wave-rail { position: absolute; bottom: 0; height: 24px; display: flex; align-items: center }
+.cc-wave-rail input { appearance: none; width: 100%; height: 24px; margin: 0; background: transparent; cursor: grab; touch-action: pan-y }
+.cc-wave-rail input:active { cursor: grabbing }
+.cc-wave-rail input:disabled { opacity: .35; cursor: default }
+.cc-wave-rail input::-webkit-slider-runnable-track { height: 8px; border-radius: 6px; background: var(--desk-line) }
+.cc-wave-rail input::-moz-range-track { height: 8px; border-radius: 6px; background: var(--desk-line) }
+.cc-wave-rail input::-webkit-slider-thumb { appearance: none; width: clamp(24px, var(--wave-thumb), 100%); height: 8px; border-radius: 6px; background: var(--desk-muted) }
+.cc-wave-rail input::-moz-range-thumb { width: clamp(24px, var(--wave-thumb), 100%); height: 8px; border: 0; border-radius: 6px; background: var(--desk-muted) }
 .studio-decay { border-top: 1px solid var(--desk-line); padding-top: 14px }
 .studio-decay summary { display: flex; align-items: center; gap: 9px; width: fit-content; cursor: pointer; font-size: 14px; color: var(--desk-accent); padding: 4px 2px; list-style: none }
 .studio-decay summary::-webkit-details-marker { display: none }

@@ -212,8 +212,8 @@ export default function App() {
           <button className="studio-subtle" onClick={() => setPanel('recall')}>召回记忆</button></div>
         <section className="studio-chart-surface" aria-label="脑电波记忆时间轴">
           <div className="studio-section-head"><h2><Activity size={19}/>脑电波</h2><WaveLegend /></div>
-          <div className="studio-wave-viewport">{ev.loading ? <WorkspaceSkeleton kind="plot" /> :
-            <WaveTimeline emptyMessage={emptyMessage} events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
+          <div className="studio-wave-viewport">{ev.loading && ev.events.length === 0 ? <WorkspaceSkeleton kind="plot" /> :
+            <WaveTimeline key={ev.sessionId ?? 'new'} emptyMessage={emptyMessage} events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
           <details className="studio-decay"><summary><SlidersHorizontal size={16}/>遗忘时间模拟<ChevronDown size={16}/></summary>
             <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
           </details>
