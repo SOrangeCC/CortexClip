@@ -20,6 +20,10 @@ class StarRequest(BaseModel):
     starred: bool
 
 
+class ReviewRequest(BaseModel):
+    reviewed_at: int = Field(strict=True, ge=0)
+
+
 class GlobalPrivacyShieldState(BaseModel):
     """Requested preference for future capture integration."""
 

@@ -29,6 +29,9 @@ export interface MemoryEvent {
   event_id: number
   time: string
   recorded_at?: number
+  last_reviewed_at?: number | null
+  review_count?: number
+  stability_hours?: number
   app: AppKey
   window_title: string
   kind: EventKind
@@ -63,6 +66,9 @@ export interface StarResult {
   is_starred: boolean
   memory_strength: number
 }
+
+export type ReviewResult = Required<Pick<MemoryEvent,
+  'event_id' | 'last_reviewed_at' | 'review_count' | 'stability_hours' | 'base_strength' | 'memory_strength'>>
 
 export interface GraphNode {
   id: number

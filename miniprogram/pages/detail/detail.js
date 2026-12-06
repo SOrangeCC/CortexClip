@@ -4,7 +4,7 @@ const {
   APP_COLOR,
   COLORS,
   KIND_LABEL,
-  applyForgetting,
+  decayedStrength,
   clamp,
   eventBadgeClass,
   eventColor,
@@ -12,6 +12,7 @@ const {
   hoursAt,
   mmss,
   recordingTime,
+  strengthLabel,
 } = require('../../services/algorithms')
 
 Page({
@@ -34,22 +35,25 @@ Page({
 
   onLoad(options) {
     this._eventId = Number(options && options.eventId ? options.eventId : 0)
+  },
+
+  onShow() {
     this.loadDetail()
   },
 
   async loadDetail() {
     const cfg = loadConfig()
     const app = getApp()
-    const forgetPos = app && app.globalData && typeof app.globalData.forgetPos === 'number' ? app.globalData.forgetPos : 0
+    const hours = hoursAt(app && app.globalData && app.globalData.forgetPos)
     let events = app && app.globalData && Array.isArray(app.globalData.events) ? app.globalData.events : []
     let sessionId = (app && app.globalData && app.globalData.sessionId) || cfg.sessionId || ''
 
     this.setData({ mode: cfg.mode, loading: true, imageError: false })
 
     try {
-      if (events.length === 0) {
+      if (cfg.mode === 'live' || events.length === 0) {
         const tlRes = await provider.loadTimeline(sessionId)
-        events = applyForgetting(tlRes.events || [], hoursAt(forgetPos))
+        events = tlRes.events || []
         sessionId = tlRes.sessionId || ''
       }
 
@@ -76,7 +80,8 @@ Page({
         toneName: eventToneName(rawEv),
         badgeClass: eventBadgeClass(rawEv),
         fullTime: recordingTime(rawEv),
-        strengthPct: Math.round(clamp(rawEv.memory_strength, 0, 1) * 100),
+        strengthPct: Math.round(decayedStrength(rawEv, hours) * 100),
+        strengthLabel: strengthLabel(hours),
         saliencePct: Math.round(clamp(rawEv.salience_score, 0, 1) * 100),
       }
 

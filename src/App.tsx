@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Activity, ChevronDown, Mic, Minimize2, SlidersHorizontal } from 'lucide-react'
 import { applyTheme, initialTheme, type ThemeMode } from './lib/theme'
-import { decayStepToForgetPos } from './lib/forgetting'
+import { decayStepToForgetPos, hoursLabel } from './lib/forgetting'
 import { api } from './api/client'
 import { useConsolidate } from './state/useConsolidate'
 import { useEvents } from './state/useEvents'
@@ -43,7 +43,6 @@ export default function App() {
   const recall = useRecall(context)
   const sleep = useConsolidate(context, push)
   const hint = useHint(ev.selectedId, context)
-  const lastHardwareDecayRef = useRef<number | null>(null)
   const forgetDragging = useRef(false)
   const onForgetDragChange = useCallback((dragging: boolean) => {
     forgetDragging.current = dragging
@@ -93,6 +92,7 @@ export default function App() {
     let cancelled = false
     if (!ev.sessionId) return
     let inFlight = false
+    let lastDecay: number | null = null
     const poll = async () => {
       if (inFlight || cancelled) return
       inFlight = true
@@ -100,11 +100,10 @@ export default function App() {
         const snap = await api.hardwareSync(ev.sessionId ?? undefined)
         if (cancelled) return
         const decay = snap.status.decay_step
-        const prevDecay = lastHardwareDecayRef.current ?? 0
-        lastHardwareDecayRef.current = decay
-        if (decay !== prevDecay && !forgetDragging.current) {
+        if (lastDecay !== null && decay !== lastDecay && !forgetDragging.current) {
           setForgetPos(decayStepToForgetPos(decay))
         }
+        lastDecay = decay
 
         const prevSeq = lastHardwareSeqRef.current
         if (prevSeq === null) {
@@ -213,8 +212,8 @@ export default function App() {
         <section className="studio-chart-surface" aria-label="脑电波记忆时间轴">
           <div className="studio-section-head"><h2><Activity size={19}/>脑电波</h2><WaveLegend /></div>
           <div className="studio-wave-viewport">{ev.loading && ev.events.length === 0 ? <WorkspaceSkeleton kind="plot" /> :
-            <WaveTimeline key={ev.sessionId ?? 'new'} emptyMessage={emptyMessage} events={ev.events} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
-          <details className="studio-decay"><summary><SlidersHorizontal size={16}/>遗忘时间模拟<ChevronDown size={16}/></summary>
+            <WaveTimeline key={ev.sessionId ?? 'new'} emptyMessage={emptyMessage} events={ev.timelineEvents} selectedId={ev.selectedId} flashId={ev.flashId} onSelect={openEvent} />}</div>
+          <details className="studio-decay"><summary><SlidersHorizontal size={16}/>艾宾浩斯遗忘曲线 · {hoursLabel(ev.hours)}{ev.hours > 0 && '预览'}<ChevronDown size={16}/></summary>
             <ForgetSlider pos={ev.forgetPos} hours={ev.hours} onChange={ev.setForgetPos} onDragChange={onForgetDragChange} />
           </details>
         </section>
@@ -222,7 +221,8 @@ export default function App() {
           {ev.events.length > 4 && <button className="studio-link" aria-expanded={allEvents} onClick={() => setAllEvents(!allEvents)}>
             {allEvents ? '收起列表' : '查看全部 ' + ev.events.length + ' 条'} <ChevronDown size={15}/></button>}</div>
           <div className="studio-list-surface">{ev.loading ? <WorkspaceSkeleton /> : ev.events.length ?
-            <EventList events={(allEvents ? ev.events : ev.events.slice(-4)).slice().reverse()} onOpen={openEvent}/> :
+            <EventList events={(allEvents ? ev.timelineEvents : ev.timelineEvents.slice(-4)).slice().reverse()}
+              strengthLabel={ev.hours ? '预览强度' : '当前强度'} onOpen={openEvent}/> :
             <p className="studio-empty">{emptyMessage}</p>}</div>
         </section>
       </main>}
@@ -236,7 +236,7 @@ export default function App() {
         {panel === 'detail' && <section className="cc-detail">
           {ev.loading ? <WorkspaceSkeleton kind="report" /> : <EventDetail key={ev.revision}
             event={ev.selected} liveSessionId={ev.sessionId} exportAllowed={!ev.modeLocked && !ev.loading}
-            onToggleStar={id => void ev.toggleStar(id)} onNotify={msg => push('success', msg)}/>}
+            onToggleStar={id => void ev.toggleStar(id)} onReview={ev.reviewEvent} onNotify={msg => push('success', msg)}/>}
         </section>}
         {panel === 'recall' && <RecallSidebar chatOnly
           attention={ev.attention} messages={recall.messages} busy={recall.busy}

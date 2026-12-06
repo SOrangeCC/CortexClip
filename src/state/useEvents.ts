@@ -74,6 +74,7 @@ export function useEvents(notify: Notify) {
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [revision, setRevision] = useState(0)
   const [forgetPos, setForgetPos] = useState(0)
+  const [nowMs, setNowMs] = useState(Date.now)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [flashId, setFlashId] = useState<number | null>(null)
   const [recordState, setRecordState] = useState<RecordState>('idle')
@@ -135,9 +136,21 @@ export function useEvents(notify: Notify) {
   }, [startClock, stopClock])
 
   const hours = hoursAt(forgetPos)
-  const events = useMemo(() => applyForgetting(raw, hours), [raw, hours])
+  const events = useMemo(() => applyForgetting(raw, 0, nowMs), [raw, nowMs])
+  const timelineEvents = useMemo(() => hours ? applyForgetting(raw, hours, nowMs) : events, [raw, hours, nowMs, events])
   const attention = useMemo(() => computeAttention(raw), [raw])
   const selected = useMemo(() => events.find((e) => e.event_id === selectedId) ?? null, [events, selectedId])
+
+  useEffect(() => {
+    if (!sessionId) return
+    const tick = () => { if (!document.hidden) setNowMs(Date.now()) }
+    const timer = window.setInterval(tick, 60_000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [sessionId])
 
   const syncShieldFromBackend = useCallback((shield: PrivacyShieldStatus) => {
     setLiveExclusions((prev) => {
@@ -166,6 +179,7 @@ export function useEvents(notify: Notify) {
     const known = new Set(rawRef.current.map((event) => event.event_id))
     const newest = liveTick ? list.filter((event) => !known.has(event.event_id)).pop() : undefined
     rawRef.current = list
+    setNowMs(Date.now())
     setRaw(list)
     setSelectedId((id) => list.some((event) => event.event_id === id) ? id : (list[list.length - 1]?.event_id ?? null))
     if (newest) {
@@ -178,6 +192,7 @@ export function useEvents(notify: Notify) {
     selection.current = id
     timelineRequest.current++
     setSessionId(id)
+    setForgetPos(0)
     try {
       if (id) sessionStorage.setItem(SESSION_KEY, id)
       else sessionStorage.removeItem(SESSION_KEY)
@@ -288,6 +303,24 @@ export function useEvents(notify: Notify) {
         ? { ...item, is_starred: result.is_starred, memory_strength: result.memory_strength }
         : item))
       notify('success', result.is_starred ? '已加星标' : '已取消星标')
+    } catch (error) {
+      if (current(sessionId)) notify('error', apiErrorMessage(error))
+    }
+  }
+
+  const reviewEvent = async (eventId: number) => {
+    if (!sessionId) return
+    try {
+      const state = await api.review(sessionId, eventId, Date.now())
+      if (!current(sessionId)) return
+      // Discard any timeline read that started before the review was saved.
+      timelineRequest.current++
+      const { last_reviewed_at, review_count, stability_hours, base_strength } = state
+      showEvents(rawRef.current.map(event => event.event_id === eventId
+        ? { ...event, last_reviewed_at, review_count, stability_hours, base_strength }
+        : event))
+      notify('success', '已记录这次复习')
+      if (compactRef.current) await readTimeline(sessionId)
     } catch (error) {
       if (current(sessionId)) notify('error', apiErrorMessage(error))
     }
@@ -506,12 +539,12 @@ export function useEvents(notify: Notify) {
   }, [current, loadError, loading, recordState, reload, sessionId, sessions])
 
   return {
-    events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
+    events, timelineEvents, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
     elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist: liveExclusions, toggleBlacklist,
     customApps: liveCustomApps, addCustomApp, removeCustomApp, syncShieldFromBackend, enableAllBlacklist,
-    forgetRecent, toggleStar, jumpTo, reload,
+    forgetRecent, toggleStar, reviewEvent, jumpTo, reload,
     refreshFromHardware, attention,
   }
 }

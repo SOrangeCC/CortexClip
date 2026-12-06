@@ -96,7 +96,7 @@ export function WaveTimeline({ events, emptyMessage = '暂无记忆切片', sele
     return { event, x, begin, finish, y: peakBase - peakHeight * clamp(event.memory_strength, 0, 1) }
   })
 
-  // 每个事件占据自己的时间格，只有波峰高度编码实测值（记忆强度）
+  // 每个事件占据自己的时间格，波峰高度对应模型估算的记忆强度
   const hills: Pt[] = []
   const flanks = [0, 0.24, 0.46, 0.7, 0.88, 1]
   const profile = [0, 0.045, 0.18, 0.33, 0.67, 1]

@@ -98,10 +98,10 @@
   <!-- 遗忘曲线推演滑块 -->
   <view class="cc-card forget-card">
     <view class="cc-section-header">
-      <text class="cc-section-title">艾宾浩斯遗忘推演</text>
+      <text class="cc-section-title">艾宾浩斯遗忘曲线</text>
       <view class="forget-right">
         <text class="cc-badge cc-badge-blue cc-tabular">{{forgetLabel}}</text>
-        <text wx:if="{{sliderVal > 0}}" class="reset-link" bindtap="onResetForget">重置</text>
+        <text wx:if="{{sliderVal > 0}}" class="reset-link" bindtap="onResetForget">回到此刻</text>
       </view>
     </view>
 
@@ -193,7 +193,7 @@
         </view>
 
         <view class="strength-row">
-          <text class="strength-label">记忆强度</text>
+          <text class="strength-label">{{sliderVal > 0 ? '预计强度' : '当前估计强度'}}</text>
           <view class="cc-progress-track strength-track">
             <view
               class="cc-progress-fill"

@@ -1,4 +1,5 @@
 import json
+import math
 import sqlite3
 import time
 from contextlib import closing
@@ -12,6 +13,7 @@ pytest.importorskip("fastapi")
 pytest.importorskip("uvicorn")
 
 from app.api import jobs
+from app.api import store as api_store
 from app.api.server import create_app
 from app.asr.capture_asr import run_asr_for_capture
 from app.capture.session_store import TimelineStore
@@ -99,6 +101,7 @@ def _seed(root):
 def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     from app.api import memory_pack
     monkeypatch.setattr(memory_pack, "_clips", lambda *args: ([], "stub FFmpeg"))
+    monkeypatch.setattr(api_store, "_now_ms", lambda: ORIGIN + 86_400_000)
     directory = _seed(tmp_path)
     route = f"{PREFIX}/demo-session-001"
     status, headers, events = client("GET", route + "/timeline")
@@ -107,7 +110,8 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     old, recent = events
     assert set(recent) == {"event_id", "time", "recorded_at", "app", "process_name", "window_title", "kind", "summary",
                           "keywords", "salience_score", "memory_strength", "base_strength",
-                          "is_starred", "duration", "frame_path", "asr", "breakdown", "category"}
+                          "is_starred", "last_reviewed_at", "review_count", "stability_hours",
+                          "duration", "frame_path", "asr", "breakdown", "category"}
     assert recent["asr"][0]["t"] == recent["time"]
     assert old["recorded_at"] == ORIGIN
     assert recent["recorded_at"] == ORIGIN + 309_000
@@ -136,7 +140,8 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
     assert client("POST", star, {"starred": True})[2]["memory_strength"] == 1
     with closing(sqlite3.connect(directory / "memory.db")) as db:
         assert db.execute("SELECT is_starred FROM memory_state").fetchone() == (1,)
-    assert client("POST", star, {"starred": False})[2]["memory_strength"] == recent["base_strength"]
+    assert 0 < recent["memory_strength"] < recent["base_strength"]
+    assert client("POST", star, {"starred": False})[2]["memory_strength"] == recent["memory_strength"]
     assert client("POST", star, {"starred": True})[0] == 200
 
     exact = f"{PREFIX}/{directory.name}"
@@ -156,6 +161,57 @@ def test_real_session_contract_and_privacy(tmp_path, client, monkeypatch):
         assert db.execute("SELECT event_id FROM episodic_index").fetchall() == [(1,)]
         assert db.execute("SELECT COUNT(*) FROM memory_state").fetchone() == (0,)
     assert client("DELETE", exact + "/recent", {"since_ms": 309_000})[2]["deleted_events"] == 0
+
+
+def test_real_time_decay_and_persistent_review(tmp_path, client, monkeypatch):
+    directory = _seed(tmp_path)
+    route = f"{PREFIX}/{directory.name}"
+    review = route + "/events/2/review"
+    star = route + "/events/2/star"
+    path = directory / "memory.db"
+    # Simulate a pre-review database containing an existing star.
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE memory_state")
+        db.execute("""CREATE TABLE memory_state (event_id INTEGER PRIMARY KEY,
+                      is_starred INTEGER NOT NULL DEFAULT 0, starred_at_ms INTEGER NOT NULL DEFAULT 0)""")
+        db.execute("INSERT INTO memory_state VALUES (1, 1, ?)", (ORIGIN,))
+    hour = 3_600_000
+    captured = ORIGIN + 309_000
+    now = captured + 48 * hour
+    monkeypatch.setattr(api_store, "_now_ms", lambda: now)
+    old, initial = client("GET", route + "/timeline")[2]
+    assert old["is_starred"] and old["memory_strength"] == 1
+    assert initial["review_count"] == 0 and initial["last_reviewed_at"] is None
+    assert initial["stability_hours"] == 24 + 150 * initial["salience_score"] ** 2
+    assert initial["memory_strength"] == pytest.approx(
+        initial["base_strength"] * math.exp(-48 / initial["stability_hours"]))
+    assert client("POST", review, {"reviewed_at": captured - 1})[0] == 422
+    assert client("POST", review, {"reviewed_at": now + 300_001})[0] == 422
+    assert client("POST", route + "/events/3/review", {"reviewed_at": now})[0] == 404
+
+    reviewed = client("POST", review, {"reviewed_at": now})[2]
+    assert reviewed["review_count"] == 1 and reviewed["last_reviewed_at"] == now
+    assert reviewed["memory_strength"] == reviewed["base_strength"] == 1
+    assert reviewed["stability_hours"] == 2 * initial["stability_hours"]
+    for duplicate in [now, now + 100, now - 5_000]:
+        assert client("POST", review, {"reviewed_at": duplicate})[2] == reviewed
+
+    now += 48 * hour
+    expected = math.exp(-48 / reviewed["stability_hours"])
+    reopened = api_store.SessionReader(path)
+    try:
+        event = reopened.timeline()[1]
+        assert event["last_reviewed_at"] == reviewed["last_reviewed_at"]
+        assert event["review_count"] == 1 and event["memory_strength"] == pytest.approx(expected)
+    finally:
+        reopened.index.close()
+    assert client("POST", star, {"starred": True})[2]["memory_strength"] == 1
+    assert client("POST", star, {"starred": False})[2]["memory_strength"] == pytest.approx(expected)
+    second = client("POST", review, {"reviewed_at": now})[2]
+    assert second["review_count"] == 2 and second["stability_hours"] == 3 * initial["stability_hours"]
+    assert client("DELETE", route + "/recent")[0] == 200
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT event_id FROM memory_state").fetchall() == [(1,)]
 
 
 def test_write_requests_do_not_follow_latest_session(tmp_path, client):

@@ -22,27 +22,23 @@ export const hoursAt = (pos: number): number => {
   return a + (b - a) * (p - i)
 }
 
-// 记忆稳定性 S（小时）：显著度越高，遗忘越慢
-// 下限抬到 24h —— 原来 8h 的下限会让低显著事件（VLM 常见 0.1~0.3）在 +12 小时就衰减到 15%，
-// 到 +3 天直接归零，滑块后两档看不出任何差别。
-export const stabilityHours = (salience: number): number => 24 + 150 * salience * salience
-
-// 长期记忆平台：艾宾浩斯曲线的渐近线约 20%，记忆衰减到平台后不再继续下降
-export const RETENTION_FLOOR = 0.18
-
-// 艾宾浩斯遗忘曲线 R = (FLOOR + (1 - FLOOR)·exp(-t / S))；星标突触强化后固定为 1.0
-export const decayedStrength = (e: MemoryEvent, hours: number): number => {
+// New recordings carry the model's stability from the backend. Older responses
+// without it use the original salience-based stability.
+export const decayedStrength = (e: MemoryEvent, previewHours: number, nowMs: number): number => {
   if (e.is_starred) return 1
-  const retention =
-    RETENTION_FLOOR + (1 - RETENTION_FLOOR) * Math.exp(-hours / stabilityHours(e.salience_score))
-  return e.base_strength * retention
+  const anchor = e.last_reviewed_at ?? e.recorded_at
+  const ageHours = anchor == null ? 0 : (nowMs - anchor) / 3_600_000
+  const elapsed = Math.max(0, ageHours + previewHours)
+  const stability = e.stability_hours ?? (24 + 150 * e.salience_score ** 2) * (1 + Math.min(e.review_count ?? 0, 8))
+  return e.base_strength * Math.exp(-elapsed / stability)
 }
 
-export const applyForgetting = (events: MemoryEvent[], hours: number): MemoryEvent[] =>
-  events.map((e) => ({ ...e, memory_strength: decayedStrength(e, hours) }))
+export const applyForgetting = (events: MemoryEvent[], previewHours: number, nowMs: number): MemoryEvent[] =>
+  events.map((e) => ({ ...e, memory_strength: decayedStrength(e, previewHours, nowMs) }))
 
 export const hoursLabel = (hours: number): string => {
-  if (hours < 0.5) return '此刻'
+  if (hours === 0) return '此刻'
+  if (hours < 1) return `+${Math.round(hours * 60)}分钟`
   if (hours < 24) return `+${Math.round(hours)}小时`
   return `+${Number((hours / 24).toFixed(1))}天`
 }

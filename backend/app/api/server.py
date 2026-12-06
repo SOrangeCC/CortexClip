@@ -40,6 +40,7 @@ from .schemas import (
     PrivacyShieldUpdateRequest,
     RecallRequest,
     RecordRequest,
+    ReviewRequest,
     StarRequest,
 )
 from .store import Sessions, media_file, session_name
@@ -460,6 +461,16 @@ def create_app(root: Path | None = None) -> FastAPI:
             return result
         except KeyError as exc:
             raise HTTPException(404, "Memory event not found") from exc
+
+    @app.post(prefix + "/events/{event_id}/review")
+    def review(session_id: str, event_id: int, body: ReviewRequest, response: Response):
+        reader = session(session_id, response, fallback=False)
+        try:
+            return reader.review(event_id, body.reviewed_at)
+        except KeyError as exc:
+            raise HTTPException(404, "Memory event not found") from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     @app.get(prefix + "/graph")
     def graph(session_id: str, response: Response, compact: bool = Query(default=False)):

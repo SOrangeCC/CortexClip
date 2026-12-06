@@ -11,6 +11,7 @@ import type {
   MemoryEvent,
   ProactiveHint,
   RecallResult,
+  ReviewResult,
   RecordStatus,
   StarResult,
 } from '../types'
@@ -183,6 +184,8 @@ export const api = {
   star: (context: MemoryContext, eventId: number, starred: boolean) => query(
     context, id => sessionHttp<StarResult>(id, '/events/' + eventId + '/star', post({ starred })),
   ),
+  review: (sessionId: string, eventId: number, reviewedAt: number) =>
+    sessionHttp<ReviewResult>(sessionId, '/events/' + eventId + '/review', post({ reviewed_at: reviewedAt })),
   consolidate: (context: MemoryContext) => query(
     context, id => sessionHttp<ConsolidateResult>(id, '/consolidate', post({})),
   ),

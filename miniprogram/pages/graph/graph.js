@@ -8,6 +8,7 @@ const {
   eventColor,
   eventToneName,
   hoursAt,
+  strengthLabel,
 } = require('../../services/algorithms')
 
 function getDpr() {
@@ -102,6 +103,7 @@ Page({
     selectedId: 10,
     selectedDetail: null,
     selectedNeighborCount: 0,
+    strengthLabel: strengthLabel(0),
     attention: [],
   },
 
@@ -135,14 +137,15 @@ Page({
     try {
       let events = cachedEvents
       let sessionId = cfg.sessionId || (app && app.globalData ? app.globalData.sessionId : '')
-      if (!events || events.length === 0) {
+      if (cfg.mode === 'live' || events.length === 0) {
         const tlRes = await provider.loadTimeline(sessionId)
-        events = applyForgetting(tlRes.events || [], hoursAt(forgetPos))
+        events = tlRes.events || []
         sessionId = tlRes.sessionId
       }
 
       const graph = await provider.loadGraph(sessionId, events)
-      this._events = events
+      const hours = hoursAt(forgetPos)
+      this._events = applyForgetting(events, hours)
       this._graph = {
         nodes: Array.isArray(graph && graph.nodes) ? graph.nodes : [],
         edges: Array.isArray(graph && graph.edges) ? graph.edges : [],
@@ -157,6 +160,7 @@ Page({
         nodeCount: this._graph.nodes.length,
         edgeCount: this._graph.edges.length,
         selectedId,
+        strengthLabel: strengthLabel(hours),
         attention: computeAttention(events),
       })
 
@@ -280,7 +284,7 @@ Page({
     // 绘制发光节点（大小与亮度随 memory_strength 变化）
     layoutNodes.forEach((p) => {
       const ev = evMap.get(p.id)
-      const strength = ev ? clamp(ev.memory_strength, 0.08, 1) : clamp(p.node.memory_strength || 0.4, 0.08, 1)
+      const strength = clamp(ev ? ev.memory_strength : (p.node.memory_strength ?? 0.4), 0.08, 1)
       const color = ev ? eventColor(ev) : '#64D2FF'
       const isSelected = p.id === selectedId
       const isNeighbor = neighbors.has(p.id)

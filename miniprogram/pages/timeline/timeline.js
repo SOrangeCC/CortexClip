@@ -13,6 +13,7 @@ const {
   hoursAt,
   hoursLabel,
   shortTime,
+  strengthLabel,
   timeToSec,
 } = require('../../services/algorithms')
 
@@ -45,6 +46,7 @@ Page({
     selectedSummary: null,
     sliderVal: 0,
     forgetLabel: '此刻',
+    strengthLabel: strengthLabel(0),
     forgetStops: FORGET_STOPS,
     activeStopIndex: 0,
     hardware: { m: 'REC', s: 97, n: 12, sim: 0, msg: 'CORTEX DEMO', p: 94, decay_step: 0 },
@@ -98,6 +100,10 @@ Page({
 
   async refreshAll() {
     const cfg = loadConfig()
+    if (cfg.mode !== this.data.mode || (cfg.mode === 'live' && cfg.sessionId !== this.data.sessionId)) {
+      this._lastDecayStep = null
+      this.setData({ sliderVal: 0, activeStopIndex: 0 })
+    }
     this.setData({ mode: cfg.mode, loading: true, errorMsg: '' })
 
     try {
@@ -134,7 +140,7 @@ Page({
       })
 
       this.recomputeDecayedEvents()
-      await this.syncHardwareStatus(true)
+      await this.syncHardwareStatus()
     } catch (err) {
       this.setData({
         loading: false,
@@ -146,7 +152,9 @@ Page({
   recomputeDecayedEvents() {
     const pos = clamp((Number(this.data.sliderVal) || 0) / 100, 0, 3)
     const hours = hoursAt(pos)
-    const decayed = applyForgetting(this._rawEvents, hours)
+    const now = Date.now()
+    const decayed = applyForgetting(this._rawEvents, hours, now)
+    this._lastStrengthUpdate = now
 
     const formatted = decayed.map((e) => {
       const color = eventColor(e)
@@ -170,13 +178,12 @@ Page({
       ? {
           event_id: selected.event_id,
           time: selected.time,
-          title: `${selected.app} · ${selected.kindLabel} · 强度 ${selected.strengthPct}%`,
+          title: `${selected.app} · ${selected.kindLabel} · ${strengthLabel(hours)} ${selected.strengthPct}%`,
         }
       : null
 
     const app = getApp()
     if (app && app.globalData) {
-      app.globalData.events = decayed
       app.globalData.forgetPos = pos
     }
 
@@ -185,6 +192,7 @@ Page({
         events: formatted,
         selectedSummary,
         forgetLabel: hoursLabel(hours),
+        strengthLabel: strengthLabel(hours),
       },
       () => {
         this.ensureAndDrawWave()
@@ -195,7 +203,10 @@ Page({
   startPolling() {
     this.stopPolling()
     this._pollTimer = setInterval(() => {
-      this.syncHardwareStatus(false)
+      if (this.data.mode === 'live' && Date.now() - this._lastStrengthUpdate >= 60000) {
+        this.recomputeDecayedEvents()
+      }
+      this.syncHardwareStatus()
     }, 2000)
   },
 
@@ -206,7 +217,7 @@ Page({
     }
   },
 
-  async syncHardwareStatus(force) {
+  async syncHardwareStatus() {
     try {
       const hw = await provider.loadHardwareStatus(this.data.sessionId, this.data.selectedId)
       if (!hw) return
@@ -220,7 +231,7 @@ Page({
       if (this.data.mode === 'live' && typeof hw.decay_step === 'number') {
         const now = Date.now()
         const canSyncSlider = !this._isDragging && now - this._lastManualDragAt > 3000
-        const stepChanged = force ? this._lastDecayStep !== hw.decay_step : this._lastDecayStep !== hw.decay_step
+        const stepChanged = this._lastDecayStep !== null && this._lastDecayStep !== hw.decay_step
         if (canSyncSlider && stepChanged) {
           this._lastDecayStep = hw.decay_step
           const pos = decayStepToForgetPos(hw.decay_step)
@@ -514,13 +525,13 @@ Page({
       ? {
           event_id: found.event_id,
           time: found.time,
-          title: `${found.app} · ${found.kindLabel} · 强度 ${found.strengthPct}%`,
+          title: `${found.app} · ${found.kindLabel} · ${this.data.strengthLabel} ${found.strengthPct}%`,
         }
       : null
     this.setData({ selectedId: eventId, selectedSummary }, () => {
       this.drawWave()
     })
-    this.syncHardwareStatus(false)
+    this.syncHardwareStatus()
   },
 
   onSliderChanging(e) {
@@ -568,7 +579,6 @@ Page({
     const sessionId = this.data.sessionIds[idx]
     if (!sessionId) return
     saveConfig({ sessionId })
-    this.setData({ sessionId, sessionIndex: idx })
     this.refreshAll()
   },
 

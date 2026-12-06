@@ -23,10 +23,12 @@ npm run build
 - 点击「开始录制」后，时间轴会随本机采集到的画面更新。可以在终端设置中选择已有录制，也可导出记忆包 ZIP 或删除最近五分钟。启用隐私盾的前台识别规则后，下次录制会停用音频。
 - 展开「隐私盾」可开启「全局隐私模式（Gemma 4 12B 本地）」并管理预设软件（`微信` / `QQ` / `密码管理器` / `银行网页`）及「自定义不分析软件」。开启全局隐私模式会自动切换至本地 `llama-server`（Gemma 4 12B）、阻断云端接口并默认启用全部隐私盾预设。
 - 全局隐私接口包括 `/api/privacy-mode`（完整控制本地 Gemma 4 12B 与云端阻断）、`/api/privacy-shield`（预设与自定义排除列表）以及兼容偏好接口 `/api/privacy/global-shield`（与全局隐私模式双向同步）。
-- 前端依赖的 6 个接口：
+- 时间轴按每条切片的录制时间或上次复习时间估算当前强度。打开切片详情并点击「记录复习」，会将时间和次数保存到本地会话，恢复该切片的强度并延缓后续衰减。星标切片固定显示 100%。时间轴滑块可预览未来七天的强度。
+- 前端使用的记忆接口：
   - `GET  /api/sessions/{id}/timeline`
   - `POST /api/sessions/{id}/recall`
   - `POST /api/sessions/{id}/events/{event_id}/star`
+  - `POST /api/sessions/{id}/events/{event_id}/review`，传入点击复习时的 Unix 毫秒时间戳 `reviewed_at`
   - `GET  /api/sessions/{id}/graph`
   - `POST /api/sessions/{id}/consolidate`
   - `GET  /api/sessions/{id}/proactive-hint?current_event_id={id}`

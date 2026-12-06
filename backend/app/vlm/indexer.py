@@ -95,7 +95,9 @@ CREATE INDEX IF NOT EXISTS episodic_index_salience
 CREATE TABLE IF NOT EXISTS memory_state (
     event_id INTEGER PRIMARY KEY,
     is_starred INTEGER NOT NULL DEFAULT 0 CHECK (is_starred IN (0, 1)),
-    starred_at_ms INTEGER NOT NULL DEFAULT 0
+    starred_at_ms INTEGER NOT NULL DEFAULT 0,
+    last_reviewed_at_ms INTEGER,
+    review_count INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -239,6 +241,15 @@ class EpisodicIndexStore:
         connection.execute("PRAGMA synchronous=NORMAL")
         connection.execute("PRAGMA busy_timeout=5000")
         connection.executescript(_EPISODIC_SCHEMA)
+        # Older sessions stored only star state. Recheck under the SQLite write
+        # lock in case the indexer and the API open the same old session at once.
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(memory_state)")}
+            if "last_reviewed_at_ms" not in columns:
+                connection.execute("ALTER TABLE memory_state ADD COLUMN last_reviewed_at_ms INTEGER")
+            if "review_count" not in columns:
+                connection.execute("ALTER TABLE memory_state ADD COLUMN review_count INTEGER NOT NULL DEFAULT 0")
         if create_asr_table and not connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='asr_segments'"
         ).fetchone():

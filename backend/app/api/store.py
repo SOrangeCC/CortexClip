@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -37,6 +38,28 @@ CONTENT_KIND = (
 
 def local_time(milliseconds: int) -> str:
     return datetime.fromtimestamp(milliseconds / 1000).strftime("%H:%M:%S")
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def _memory_state(row, now_ms: int) -> dict:
+    salience = row["salience_hint"]
+    if salience is None:
+        salience = max(0.15, min(1.0, row["frame_diff_score"]))
+    recorded_at = int(row["timestamp_ms"])
+    reviewed_at = row["last_reviewed_at_ms"]
+    count = row["review_count"] or 0
+    starred = bool(row["is_starred"])
+    stability = (24 + 150 * salience ** 2) * (1 + min(count, 8))
+    base = 1.0 if count else 0.35 + 0.6 * salience
+    anchor = recorded_at if reviewed_at is None else reviewed_at
+    age_hours = max(0, now_ms - anchor) / 3_600_000
+    return dict(event_id=row["event_id"], recorded_at=recorded_at, salience_score=salience,
+                last_reviewed_at=reviewed_at, review_count=count, is_starred=starred,
+                stability_hours=stability, base_strength=base,
+                memory_strength=1.0 if starred else base * math.exp(-age_hours / stability))
 
 
 def session_name(requested: str) -> str:
@@ -112,7 +135,8 @@ class SessionReader:
     def timeline(self, origin: str = "", *, player_offsets: bool = False) -> list[dict]:
         with self.lock:
             rows = self.db.execute("""
-                SELECT t.*, e.summary, e.salience_hint, e.keywords, s.is_starred,
+                SELECT t.*, e.summary, e.salience_hint, e.keywords,
+                       s.is_starred, s.last_reviewed_at_ms, s.review_count,
                        LEAD(t.timestamp_ms) OVER (ORDER BY t.timestamp_ms, t.event_id) AS next_ms
                 FROM timeline_events t
                 LEFT JOIN episodic_index e ON e.event_id = t.event_id AND e.backend <> 'mock'
@@ -126,11 +150,12 @@ class SessionReader:
             end = self.db.execute("SELECT MAX(timestamp_ms) FROM timeline_events").fetchone()[0]
             columns = self.index._table_columns(ASR_SEGMENTS_TABLE)
             start = self.index._session_start_ms()
-            return [self._event(row, row["next_ms"] or end + interval, columns, start, origin, player_offsets)
+            now_ms = _now_ms()
+            return [self._event(row, row["next_ms"] or end + interval, columns, start, origin, player_offsets, now_ms)
                     for row in rows]
 
     def _event(self, row, next_ms: int, asr_columns: list[str],
-               start_ms: int | None, origin: str, player_offsets: bool) -> dict:
+               start_ms: int | None, origin: str, player_offsets: bool, now_ms: int) -> dict:
         title = row["window_title"] or ""
         summary = row["summary"] or title or "桌面截图"
         try:
@@ -139,11 +164,9 @@ class SessionReader:
         except (TypeError, ValueError):
             keywords = []
         app, kind = _app_and_kind(row["process_name"] or "", title, summary, keywords)
-        timestamp = int(row["timestamp_ms"])
+        state = _memory_state(row, now_ms)
+        timestamp = state["recorded_at"]
         visual = max(0.0, min(1.0, float(row["frame_diff_score"])))
-        salience = row["salience_hint"] if row["salience_hint"] is not None else max(0.15, visual)
-        starred = bool(row["is_starred"])
-        base = 0.35 + 0.6 * salience
         frame = media_file(self.directory, row["frame_path"], "frames")
         frame_url = (f"{origin}/api/sessions/{quote(self.session_id, safe='')}/frames/{quote(frame.name)}"
                      if frame else None)
@@ -153,37 +176,59 @@ class SessionReader:
                                               exclude_fake=True)
         asr = [{"t": max(0, (milliseconds - timestamp) / 1000) if player_offsets else local_time(milliseconds),
                 "text": text} for milliseconds, text in speech]
-        return dict(event_id=row["event_id"], time=local_time(timestamp), recorded_at=timestamp,
+        return dict(**state, time=local_time(timestamp),
                     app=app, process_name=row["process_name"] or "", window_title=title,
-                    kind=kind, summary=summary, keywords=keywords, salience_score=salience,
-                    memory_strength=1.0 if starred else base, base_strength=base, is_starred=starred,
+                    kind=kind, summary=summary, keywords=keywords,
                     duration=max(3, min(120, round((next_ms - timestamp) / 1000))), frame_path=frame_url,
-                    asr=asr, breakdown=dict(visual=visual, speech=min(1.0, len(asr) / 3), semantic=salience),
+                    asr=asr, breakdown=dict(visual=visual, speech=min(1.0, len(asr) / 3), semantic=state["salience_score"]),
                     category=CATEGORIES[kind])
 
+    def _memory_row(self, event_id: int):
+        if not 0 < event_id <= 2**63 - 1:
+            raise KeyError(event_id)
+        row = self.db.execute("""
+            SELECT t.event_id, t.timestamp_ms, t.frame_diff_score, e.salience_hint,
+                   s.is_starred, s.last_reviewed_at_ms, s.review_count
+            FROM timeline_events t
+            LEFT JOIN episodic_index e ON e.event_id = t.event_id AND e.backend <> 'mock'
+            LEFT JOIN memory_state s ON s.event_id = t.event_id
+            WHERE t.event_id = ? AND t.is_duplicate = 0 AND t.frame_path <> ''
+        """, (event_id,)).fetchone()
+        if row is None:
+            raise KeyError(event_id)
+        return row
+
     def star(self, event_id: int, starred: bool) -> dict:
-        with self.lock:
+        with self.lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            try:
-                row = self.db.execute("""
-                    SELECT e.salience_hint, t.frame_diff_score FROM timeline_events t
-                    LEFT JOIN episodic_index e ON e.event_id = t.event_id AND e.backend <> 'mock'
-                    WHERE t.event_id = ? AND t.is_duplicate = 0 AND t.frame_path <> ''
-                """, (event_id,)).fetchone()
-                if row is None:
-                    raise KeyError(event_id)
-                salience = row[0] if row[0] is not None else max(0.15, min(1.0, row[1]))
+            now_ms = _now_ms()
+            self._memory_row(event_id)
+            self.db.execute("""
+                INSERT INTO memory_state (event_id, is_starred, starred_at_ms) VALUES (?, ?, ?)
+                ON CONFLICT(event_id) DO UPDATE SET is_starred = excluded.is_starred,
+                    starred_at_ms = excluded.starred_at_ms
+            """, (event_id, int(starred), now_ms if starred else 0))
+            return _memory_state(self._memory_row(event_id), now_ms)
+
+    def review(self, event_id: int, reviewed_at: int) -> dict:
+        with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            now_ms = _now_ms()
+            row = self._memory_row(event_id)
+            if reviewed_at < row["timestamp_ms"]:
+                raise ValueError("Review time precedes capture")
+            if reviewed_at > now_ms + 300_000:
+                raise ValueError("Review time is more than five minutes in the future")
+            previous = row["last_reviewed_at_ms"]
+            # A repeated request or double click represents the same review.
+            if previous is None or reviewed_at - previous >= 2000:
                 self.db.execute("""
-                    INSERT INTO memory_state VALUES (?, ?, ?)
-                    ON CONFLICT(event_id) DO UPDATE SET is_starred = excluded.is_starred,
-                        starred_at_ms = excluded.starred_at_ms
-                """, (event_id, int(starred), time.time_ns() // 1_000_000 if starred else 0))
-                self.db.commit()
-            except BaseException:
-                self.db.rollback()
-                raise
-        return dict(event_id=event_id, is_starred=starred,
-                    memory_strength=1.0 if starred else 0.35 + 0.6 * salience)
+                    INSERT INTO memory_state (event_id, last_reviewed_at_ms, review_count) VALUES (?, ?, 1)
+                    ON CONFLICT(event_id) DO UPDATE SET last_reviewed_at_ms = excluded.last_reviewed_at_ms,
+                        review_count = memory_state.review_count + 1
+                """, (event_id, reviewed_at))
+                row = self._memory_row(event_id)
+            return _memory_state(row, now_ms)
 
     def latest_event_id(self) -> int:
         with self.lock:

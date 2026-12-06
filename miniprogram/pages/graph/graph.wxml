@@ -40,7 +40,7 @@
         <text class="dp-app">{{selectedDetail.app}}</text>
         <text class="dp-time cc-tabular">{{selectedDetail.time}}</text>
       </view>
-      <text class="dp-strength cc-tabular" style="color: {{selectedDetail.color}};">强度 {{selectedDetail.strengthPct}}%</text>
+      <text class="dp-strength cc-tabular" style="color: {{selectedDetail.color}};">{{strengthLabel}} {{selectedDetail.strengthPct}}%</text>
     </view>
 
     <text class="dp-title">{{selectedDetail.window_title}}</text>

@@ -62,7 +62,7 @@
       </view>
 
       <text class="info-title">{{event.window_title}}</text>
-      <text class="info-sub cc-tabular">应用：{{event.app}} · 切片时长 {{event.duration}} 秒 · 当前强度 {{event.strengthPct}}%</text>
+      <text class="info-sub cc-tabular">应用：{{event.app}} · 切片时长 {{event.duration}} 秒 · {{event.strengthLabel}} {{event.strengthPct}}%</text>
 
       <view class="summary-box">
         <text class="summary-label">VLM 情景摘要</text>

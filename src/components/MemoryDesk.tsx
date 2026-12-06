@@ -4,18 +4,22 @@
  * MIT License, Copyright (c) adamgiebl (Adam Giebl) */
 import { Activity, ArrowRight, ArrowUpRight, ChartNoAxesColumnIncreasing, ChevronRight, MessageCircle, Moon, Orbit, Star } from 'lucide-react'
 import type { MemoryEvent } from '../types'
-import { recordingTime, shortTime } from '../lib/time'
+import { pct, recordingTime, shortTime } from '../lib/time'
 import { WorkspaceSkeleton } from './WorkspaceSkeleton'
 import { DeskTerrain } from './DeskTerrain'
 import './desk-feature-cards.css'
 
 export type DeskPanel = 'detail' | 'recall' | 'attention' | 'settings' | null
 
-export function EventList({ events, onOpen }: { events: MemoryEvent[]; onOpen: (id: number) => void }) {
+export function EventList({ events, onOpen, strengthLabel }: {
+  events: MemoryEvent[]; onOpen: (id: number) => void; strengthLabel?: string
+}) {
   return <ul className="studio-event-list">{events.map(event => <li key={event.event_id}>
     <button onClick={() => onOpen(event.event_id)}>
       <time title={recordingTime(event)}>{event.time}</time>
-      <span className="studio-event-name">{event.window_title || event.app}</span>
+      <span className="min-w-0"><span className="studio-event-name block">{event.window_title || event.app}</span>
+        {strengthLabel && <small className="text-label2 tabular-nums">{strengthLabel} {pct(event.memory_strength)}</small>}
+      </span>
       <span className="studio-event-app">{event.app}</span>
       {event.is_starred ? <Star size={15} className="studio-starred" aria-label="已星标" /> : <ChevronRight size={16} />}
     </button>

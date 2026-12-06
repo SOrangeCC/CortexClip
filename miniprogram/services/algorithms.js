@@ -142,26 +142,37 @@ function hoursAt(pos) {
 }
 
 function hoursLabel(hours) {
-  if (hours < 0.5) return '此刻'
+  if (hours <= 0) return '此刻'
+  if (hours < 1) return `+${Math.round(hours * 60)}分钟`
   if (hours < 24) return `+${Math.round(hours)}小时`
   return `+${Number((hours / 24).toFixed(1))}天`
 }
 
-function stabilityHours(salience) {
-  const s = Number(salience) || 0
-  return 8 + 160 * s * s
+function strengthLabel(hours) {
+  return hours > 0 ? `${hoursLabel(hours)} 预计强度` : '当前估计强度'
 }
 
-function decayedStrength(e, hours) {
+function stabilityHours(salience, reviewCount = 0) {
+  const s = clamp(Number(salience) || 0, 0, 1)
+  return (24 + 150 * s * s) * (1 + clamp(Math.floor(reviewCount) || 0, 0, 8))
+}
+
+function decayedStrength(e, hours = 0, now = Date.now()) {
   if (e.is_starred) return 1
-  const base = e.base_strength !== undefined ? e.base_strength : e.memory_strength
-  return base * Math.exp(-hours / stabilityHours(e.salience_score))
+  const anchor = Number.isFinite(e.last_reviewed_at) ? e.last_reviewed_at : e.recorded_at
+  const ageHours = Number.isFinite(anchor) ? (now - anchor) / 3600000 : 0
+  const elapsed = Math.max(0, ageHours + hours)
+  const stability = Number.isFinite(e.stability_hours) && e.stability_hours > 0
+    ? e.stability_hours
+    : stabilityHours(e.salience_score, e.review_count)
+  const base = Number.isFinite(e.base_strength) ? e.base_strength : e.memory_strength
+  return clamp(base, 0, 1) * Math.exp(-elapsed / stability)
 }
 
-function applyForgetting(events, hours) {
+function applyForgetting(events, hours, now = Date.now()) {
   return (events || []).map((e) => ({
     ...e,
-    memory_strength: decayedStrength(e, hours),
+    memory_strength: decayedStrength(e, hours, now),
   }))
 }
 
@@ -577,6 +588,7 @@ module.exports = {
   HARDWARE_DECAY_MAX_STEP,
   hoursAt,
   hoursLabel,
+  strengthLabel,
   stabilityHours,
   decayedStrength,
   applyForgetting,
