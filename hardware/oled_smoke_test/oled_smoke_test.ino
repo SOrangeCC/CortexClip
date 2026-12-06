@@ -3,8 +3,8 @@
 #include <math.h>
 
 U8G2_SSD1309_128X64_NONAME0_F_4W_SW_SPI oled(
-    U8G2_R0, /* clock */ 12, /* data */ 11, /* CS */ 10,
-    /* DC */ 14, /* reset */ 13);
+    U8G2_R0, /* clock */ 41, /* data */ 42, /* CS */ 4,
+    /* DC */ 1, /* reset */ 2);
 
 void setup() {
   Serial.begin(115200);

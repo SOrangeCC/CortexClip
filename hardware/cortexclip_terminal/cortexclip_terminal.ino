@@ -1,19 +1,17 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
-#include <Adafruit_NeoPixel.h>
 #include <BLE.h>  // Built-in Arduino-ESP32 4.x BLE device and server API.
 #include <U8g2lib.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <math.h>
 
-#define JOY_X 4
-#define JOY_Y 5
+#define JOY_X 5
+#define JOY_Y 6
 #define JOY_SW 7
-#define LED_PIN 6
-#define NUM_LEDS 8
+#define LED_PIN 13
 
-constexpr uint8_t MAX_BRIGHTNESS = 40;
+constexpr bool LED_ACTIVE_LOW = false;
 constexpr int DEAD_LOW = 1500, DEAD_HIGH = 2600;
 constexpr int UP_END = 350;
 constexpr bool X_LEFT_IS_LOW = true, Y_UP_IS_LOW = true;
@@ -25,9 +23,8 @@ const BLEUUID NUS_RX("6E400002-B5A3-F393-E0A9-E50E24DCCA9E");
 const BLEUUID NUS_TX("6E400003-B5A3-F393-E0A9-E50E24DCCA9E");
 
 U8G2_SSD1309_128X64_NONAME0_F_4W_SW_SPI oled(
-    U8G2_R0, /* clock */ 12, /* data */ 11, /* CS */ 10,
-    /* DC */ 14, /* reset */ 13);
-Adafruit_NeoPixel strip(NUM_LEDS, LED_PIN, NEO_GRB + NEO_KHZ800);
+    U8G2_R0, /* clock */ 41, /* data */ 42, /* CS */ 4,
+    /* DC */ 1, /* reset */ 2);
 
 enum class Mode { Rec, DejaVu, Privacy, Sleep };
 enum class Direction { Neutral, Left, Right, Up, Down, Between };
@@ -273,48 +270,60 @@ void renderOled(uint32_t now) {
   oled.sendBuffer();
 }
 
-void renderLeds(uint32_t now) {
-  if (feedback == Feedback::Wiped) strip.fill(strip.Color(255, 0, 0));
-  else if (feedback == Feedback::Star) {
-    const int pulse = (now - feedbackAt) % 200 < 130 ? 255 : 80;
-    strip.fill(strip.Color(pulse, pulse * 3 / 5, 0));
+void writeLed(uint8_t duty) {
+  analogWrite(LED_PIN, LED_ACTIVE_LOW ? static_cast<uint8_t>(255 - duty) : duty);
+}
+
+void renderLed(uint32_t now) {
+  uint8_t level = 0;
+  if (feedback == Feedback::Wiped) {
+    level = ((now - feedbackAt) % 160 < 80) ? 255 : 0;
+  } else if (feedback == Feedback::Star) {
+    level = ((now - feedbackAt) % 240 < 120) ? 255 : 24;
+  } else if (!current.connected) {
+    // Standby BLE advertising beacon: gentle short blip every 2.2s.
+    level = (now % 2200 < 160) ? 72 : 6;
   } else {
     switch (current.mode) {
       case Mode::Rec: {
-        const float phase = (now % 1800) * (2 * PI / 1800);
-        for (int i = 0; i < NUM_LEDS; ++i) {
-          const int level = 30 + lroundf(110 * (1 + sinf(phase - i * 2 * PI / NUM_LEDS)));
-          strip.setPixelColor(i, 0, level, level / 2);
-        }
+        const uint32_t period = static_cast<uint32_t>(2200 - current.salience * 12);
+        const float phase = (now % period) * (2.0f * PI / period);
+        level = static_cast<uint8_t>(16 + lroundf(92.0f * (1.0f + sinf(phase))));
         break;
       }
       case Mode::DejaVu: {
-        const int beat = now % 740;
-        const bool first = beat < 90, second = beat >= 190 && beat < 310;
-        strip.fill(strip.Color(first ? 240 : second ? 210 : 9, 0, first ? 210 : second ? 85 : 10));
+        const uint32_t beat = now % 740;
+        if (beat < 90) level = 255;
+        else if (beat >= 190 && beat < 310) level = 220;
+        else level = 0;
         break;
       }
       case Mode::Privacy:
-        strip.fill(strip.Color(255, 0, 0));
+        level = 255;
         break;
       case Mode::Sleep: {
-        const int blue = 22 + lroundf(85 * (1 - cosf((now % 4400) * (2 * PI / 4400))));
-        strip.fill(strip.Color(0, blue / 12, blue));
+        const float phase = (now % 4400) * (2.0f * PI / 4400.0f);
+        level = static_cast<uint8_t>(8 + lroundf(61.0f * (1.0f - cosf(phase))));
         break;
       }
     }
   }
-  strip.show();
+  writeLed(level);
 }
 
 void setup() {
   Serial.begin(115200);  // UART0 via the DevKit's USB/UART bridge.
   analogReadResolution(12);
   pinMode(JOY_SW, INPUT_PULLUP);
-  strip.begin();
-  strip.setBrightness(MAX_BRIGHTNESS);
-  strip.clear();
-  strip.show();
+  pinMode(LED_PIN, OUTPUT);
+  for (int i = 0; i < 2; ++i) {
+    writeLed(255);
+    delay(120);
+    writeLed(0);
+    delay(100);
+  }
+  Serial.printf("Pins OLED(CLK=41,DAT=42,CS=4,DC=1,RES=2) JOY(%d,%d,SW=%d) LED=%d\n",
+                JOY_X, JOY_Y, JOY_SW, LED_PIN);
   oledReady = oled.begin();
   Serial.printf("OLED SSD1309 init sequence %s\n", oledReady ? "OK" : "FAILED");
   if (oledReady) renderOled(millis());
@@ -352,7 +361,7 @@ void loop() {
     redraw = false;
     lastFrame = now;
     if (oledReady) renderOled(now);
-    renderLeds(now);
+    renderLed(now);
   }
   if (now - lastLog >= 500) {
     lastLog = now;
