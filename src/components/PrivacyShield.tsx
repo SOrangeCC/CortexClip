@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Banknote, ChevronDown, KeyRound, Loader2, MessageCircle, ShieldCheck, Trash2, type LucideIcon } from 'lucide-react'
+import { SettingSwitch } from './SettingSwitch'
+import { api, apiErrorMessage } from '../api/client'
 import { BLACKLIST_APPS, type BlacklistApp } from '../state/useEvents'
 
 interface Props {
@@ -14,6 +16,49 @@ interface Props {
 }
 
 const ICON: Record<BlacklistApp, LucideIcon> = { 微信: MessageCircle, 密码管理器: KeyRound, 银行网页: Banknote }
+
+function GlobalPrivacyShieldSetting({ mock }: { mock: boolean }) {
+  const [enabled, setEnabled] = useState<boolean | null>(null)
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+  const description = useId()
+  const request = useRef(0)
+
+  const sync = useCallback(async (next?: boolean) => {
+    const version = ++request.current
+    setBusy(true)
+    setError('')
+    try {
+      const state = next === undefined
+        ? await api.getGlobalPrivacyShield(mock)
+        : await api.setGlobalPrivacyShield(next, mock)
+      if (version === request.current) setEnabled(state.enabled)
+    } catch (err) {
+      if (version === request.current) {
+        setEnabled(null)
+        setError(mock ? '无法访问浏览器中的演示设置' : apiErrorMessage(err))
+      }
+    } finally {
+      if (version === request.current) setBusy(false)
+    }
+  }, [mock])
+
+  useEffect(() => {
+    void sync()
+    return () => { request.current++ }
+  }, [sync])
+
+  return <>
+    <SettingSwitch label="全局隐私盾" icon={ShieldCheck} checked={enabled === true}
+      disabled={busy || enabled === null} onChange={sync} describedBy={description} />
+    <p id={description} className="mt-1 text-[11px] leading-snug text-label2">
+      仅保存开关状态，采集控制待接入。
+    </p>
+    {error && <div role="alert" className="mt-1 text-[12px] text-coral">
+      {error} <button type="button" className="underline" onClick={() => void sync()}>重新读取</button>
+    </div>}
+  </>
+}
 
 export function PrivacyShield({ blacklist, onToggle, onForget, mock, liveSessionId, recording, forgetBusy, liveLoading }: Props) {
   const [open, setOpen] = useState(false)
@@ -55,11 +100,12 @@ export function PrivacyShield({ blacklist, onToggle, onForget, mock, liveSession
       if (e.key === 'Escape') dismiss(e)
     }
     const hostDialog = window.frameElement?.closest('dialog')
-    document.addEventListener('mousedown', close)
+    // Collapsing this inline menu on mousedown can move the clicked setting before mouseup.
+    document.addEventListener('click', close)
     document.addEventListener('keydown', onKeyDown)
     hostDialog?.addEventListener('cancel', dismiss)
     return () => {
-      document.removeEventListener('mousedown', close)
+      document.removeEventListener('click', close)
       document.removeEventListener('keydown', onKeyDown)
       hostDialog?.removeEventListener('cancel', dismiss)
     }
@@ -86,23 +132,14 @@ export function PrivacyShield({ blacklist, onToggle, onForget, mock, liveSession
       </button>
       {open && (
         <div id={id} role="region" aria-label="隐私盾设置" className="cc-privacy-menu animate-fadeUp absolute right-0 top-full z-50 mt-2 w-[296px] rounded-[18px] bg-pop p-3.5 shadow-[0_10px_32px_rgba(0,0,0,.22),0_0_0_0.5px_var(--sep)]">
+          <GlobalPrivacyShieldSetting key={mock ? 'mock' : 'live'} mock={mock} />
+          <div className="my-2.5 border-t-[0.5px] border-sep" />
           <div className="label-dim mb-2">{mock ? '演示排除设置' : '前台窗口排除设置'}</div>
           <div className="space-y-0.5">
-            {BLACKLIST_APPS.map((app) => {
-              const Icon = ICON[app]
-              return (
-                <button key={app} type="button" role="switch" aria-checked={blacklist[app]} disabled={recording}
-                  onClick={() => onToggle(app)} className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 hover:bg-fill disabled:opacity-60">
-                  <span className="flex items-center gap-2 text-[12.5px] text-label">
-                    <Icon size={14} strokeWidth={1.8} className="text-label2" />
-                    {app}
-                  </span>
-                  <span aria-hidden="true" className={`relative h-[24px] w-[40px] rounded-full transition-colors ${blacklist[app] ? 'bg-emeraldx' : 'bg-track'}`}>
-                    <i className={`absolute top-[2px] h-[20px] w-[20px] rounded-full bg-white shadow-[0_2px_4px_rgba(0,0,0,.3)] transition-all ${blacklist[app] ? 'left-[18px]' : 'left-[2px]'}`} />
-                  </span>
-                </button>
-              )
-            })}
+            {BLACKLIST_APPS.map(app => (
+              <SettingSwitch key={app} label={app} icon={ICON[app]} checked={blacklist[app]}
+                disabled={recording} onChange={() => onToggle(app)} />
+            ))}
           </div>
           {!mock && (
             <p className="mt-2 text-[11px] leading-snug text-label2">

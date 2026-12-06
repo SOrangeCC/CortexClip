@@ -66,6 +66,17 @@ def client(tmp_path):
         assert not thread.is_alive()
 
 
+def test_global_privacy_shield_preference(client):
+    route = "/api/privacy/global-shield"
+    assert client("GET", route)[2] == {"enabled": False}
+    for enabled in (True, True, False):
+        status, _, saved = client("POST", route, {"enabled": enabled})
+        assert status == 200 and saved == {"enabled": enabled}
+        assert client("GET", route)[2] == saved
+    assert client("POST", route, {"enabled": "yes"})[0] == 422
+    assert client("GET", PREFIX)[2] == []
+
+
 def _seed(root):
     directory = root / "sessions" / "capture-api-test"
     (directory / "audio").mkdir(parents=True)

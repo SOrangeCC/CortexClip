@@ -35,6 +35,12 @@ export function apiErrorMessage(error: unknown): string {
 }
 
 const sessionRoute = (id: string) => '/api/sessions/' + encodeURIComponent(id)
+const globalShieldRoute = '/api/privacy/global-shield'
+const mockShieldKey = 'cortexclip.mock.global-privacy-shield'
+
+export interface GlobalPrivacyShieldState {
+  enabled: boolean
+}
 
 async function http<T>(path: string, init?: RequestInit, expectedSession?: string, timeoutMs = 4000): Promise<T> {
   const ctrl = new AbortController()
@@ -112,6 +118,18 @@ const fetchTimeline = async (sessionId: string, compact = false): Promise<Memory
 }
 
 export const api = {
+  async getGlobalPrivacyShield(mock = false): Promise<GlobalPrivacyShieldState> {
+    if (mock) return { enabled: localStorage.getItem(mockShieldKey) === 'true' }
+    return http<GlobalPrivacyShieldState>(globalShieldRoute)
+  },
+  async setGlobalPrivacyShield(enabled: boolean, mock = false): Promise<GlobalPrivacyShieldState> {
+    if (mock) {
+      localStorage.setItem(mockShieldKey, String(enabled))
+      return { enabled }
+    }
+    return http<GlobalPrivacyShieldState>(globalShieldRoute, post({ enabled }))
+  },
+
   sessions: () => http<CaptureSession[]>('/api/sessions'),
   timeline: fetchTimeline,
   mockTimeline: () => mockBackend.timeline(),

@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StrictBool, StringConstraints
 
 
 Exclusion = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
@@ -18,6 +18,12 @@ class ChatRecallRequest(BaseModel):
 
 class StarRequest(BaseModel):
     starred: bool
+
+
+class GlobalPrivacyShieldState(BaseModel):
+    """Requested preference for future capture integration."""
+
+    enabled: StrictBool
 
 
 class RecordRequest(BaseModel):

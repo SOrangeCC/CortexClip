@@ -21,6 +21,8 @@ npm run build
 
 - 在本地网页点「体验记忆终端」，再从顶栏切换 Mock / Live。Mock 使用模拟数据，Live 连接本机 `http://127.0.0.1:8000`。连接失败时会显示错误，可在会话栏重试。
 - Live 可选择已有录制或新建会话，执行真实录制启停、记忆包 ZIP 下载和最近五分钟删除。启用隐私盾的前台识别规则后，下次录制会停用音频。后端完成删除后页面才确认结果。
+- 展开「隐私盾」可设置「全局隐私盾」，默认关闭。当前仅保存偏好，采集控制待接入。Mock 保存在浏览器中，Live 的设置由本地服务保存，供所有会话共用。
+- 全局隐私盾接口为 `/api/privacy/global-shield`。用 `GET` 读取，用 `POST` 提交 `{"enabled": true}` 或 `{"enabled": false}`，两者均返回当前保存的 `{"enabled": ...}`。
 - 前端依赖的 6 个接口：
   - `GET  /api/sessions/{id}/timeline`
   - `POST /api/sessions/{id}/recall`

@@ -22,7 +22,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 from starlette.staticfiles import StaticFiles
 
+from ..config.settings import SETTINGS_DIRNAME
 from ..privacy_mode import get_privacy_manager
+from ..storage import fsutil
 from . import search
 from .jobs import Jobs
 from .memory_pack import pack_path
@@ -30,6 +32,7 @@ from .privacy import delete_recent
 from .schemas import (
     ChatRecallRequest,
     DeleteRecentRequest,
+    GlobalPrivacyShieldState,
     HardwareDecayRequest,
     HardwareSessionRequest,
     PrivacyModeRequest,
@@ -114,6 +117,7 @@ class _MemoryPackResponse(FileResponse):
 
 def create_app(root: Path | None = None) -> FastAPI:
     sessions = Sessions(root or Path(os.environ.get("CORTEX_ROOT", Path(__file__).resolve().parents[2])))
+    shield_path = sessions.root / SETTINGS_DIRNAME / "global-privacy-shield.json"
     jobs = Jobs(sessions.root)
     hardware_lock = RLock()
     decay_step: int = 0
@@ -369,6 +373,24 @@ def create_app(root: Path | None = None) -> FastAPI:
             media_type="text/html; charset=utf-8",
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.get("/api/privacy/global-shield")
+    def get_global_privacy_shield(response: Response) -> GlobalPrivacyShieldState:
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            return GlobalPrivacyShieldState.model_validate(fsutil.read_json(shield_path))
+        except FileNotFoundError:
+            return GlobalPrivacyShieldState(enabled=False)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(500, "无法读取全局隐私盾设置") from exc
+
+    @app.post("/api/privacy/global-shield")
+    def set_global_privacy_shield(body: GlobalPrivacyShieldState) -> GlobalPrivacyShieldState:
+        try:
+            fsutil.write_json(shield_path, body.model_dump())
+        except OSError as exc:
+            raise HTTPException(500, "无法保存全局隐私盾设置") from exc
+        return body
 
     @app.get("/api/sessions")
     def list_sessions():
