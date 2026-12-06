@@ -227,6 +227,24 @@ def test_privacy_endpoints_and_custom_shield_exclusions_flow_into_capture(tmp_pa
         assert "QQ.exe" in opts["exclude_processes"]
         assert "Feishu.exe" in opts["exclude_processes"]
         assert "钉钉" in opts["exclude_window_titles"]
+
+        # Verify bidirectional sync between /api/privacy-mode and /api/privacy/global-shield
+        _, gs = call("GET", "/api/privacy/global-shield")
+        assert gs["enabled"] is True
+
+        _, gs = call("POST", "/api/privacy/global-shield", {"enabled": False})
+        assert gs["enabled"] is False
+        _, pm = call("GET", "/api/privacy-mode")
+        assert pm["enabled"] is False
+        assert pm["cloud_blocked"] is False
+
+        _, gs = call("POST", "/api/privacy/global-shield", {"enabled": True})
+        assert gs["enabled"] is True
+        _, pm = call("GET", "/api/privacy-mode")
+        assert pm["enabled"] is True
+        assert pm["cloud_blocked"] is True
+        qq_preset = next(p for p in pm["privacy_shield"]["presets"] if p["key"] == "qq")
+        assert qq_preset["enabled"] is True
     finally:
         server.should_exit = True
         thread.join(4)

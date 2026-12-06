@@ -4,11 +4,11 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
+  min-height: 38px;
   padding: 4px 9px;
   border-radius: 12px;
   color: var(--desk-text, rgb(var(--label)));
-  font-size: 14px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 .cc-setting-switch > svg { flex: none; color: var(--desk-muted, rgb(var(--label-c))) }

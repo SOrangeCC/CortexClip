@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CaptureExclusions, CaptureSession, MemoryEvent, RecordState, RecordStatus } from '../types'
-import { api, ApiError, apiErrorMessage } from '../api/client'
+import { api, ApiError, apiErrorMessage, type PrivacyShieldStatus } from '../api/client'
 import { computeAttention } from '../lib/attention'
 import { applyForgetting, hoursAt } from '../lib/forgetting'
 import { shortTime } from '../lib/time'
@@ -13,23 +13,63 @@ const STATUS_INTERVAL_MS = 1200
 const FLASH_MS = 2400
 const SESSION_KEY = 'cortexclip.live-session'
 
-export const BLACKLIST_APPS = ['微信', '密码管理器', '银行网页'] as const
+export const BLACKLIST_APPS = ['微信', 'QQ', '密码管理器', '银行网页'] as const
 export type BlacklistApp = (typeof BLACKLIST_APPS)[number]
 
-const MOCK_EXCLUSIONS = { 微信: true, 密码管理器: true, 银行网页: true }
-const LIVE_EXCLUSIONS = { 微信: false, 密码管理器: false, 银行网页: false }
+export const PRESET_KEY_BY_APP: Record<BlacklistApp, string> = {
+  微信: 'wechat',
+  QQ: 'qq',
+  密码管理器: 'password_manager',
+  银行网页: 'banking',
+}
+
+const APP_BY_PRESET_KEY: Record<string, BlacklistApp> = {
+  wechat: '微信',
+  qq: 'QQ',
+  password_manager: '密码管理器',
+  banking: '银行网页',
+}
+
+const MOCK_EXCLUSIONS: Record<BlacklistApp, boolean> = { 微信: true, QQ: true, 密码管理器: true, 银行网页: true }
+const LIVE_EXCLUSIONS: Record<BlacklistApp, boolean> = { 微信: false, QQ: false, 密码管理器: false, 银行网页: false }
+const MOCK_CUSTOM_APPS_KEY = 'cortexclip.mock.custom-apps'
 const isActive = (state: RecordState) => state === 'recording' || state === 'stopping' || state === 'indexing'
 
-function exclusionsFor(blacklist: Record<BlacklistApp, boolean>): CaptureExclusions {
+function loadMockCustomApps(): string[] {
+  try {
+    const raw = localStorage.getItem(MOCK_CUSTOM_APPS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string' && Boolean(item.trim())) : []
+  } catch {
+    return []
+  }
+}
+
+function exclusionsFor(blacklist: Record<BlacklistApp, boolean>, customApps: string[] = []): CaptureExclusions {
+  const customProcesses: string[] = []
+  const customTitles: string[] = []
+  for (const raw of customApps) {
+    const app = raw.trim()
+    if (!app) continue
+    customTitles.push(app)
+    if (/^[A-Za-z0-9_.-]+$/.test(app)) {
+      customProcesses.push(app.toLowerCase().endsWith('.exe') ? app : app + '.exe')
+    }
+  }
   return {
     exclude_processes: [
       ...(blacklist.微信 ? ['WeChat.exe', 'Weixin.exe'] : []),
+      ...(blacklist.QQ ? ['QQ.exe', 'QQNT.exe', 'TIM.exe'] : []),
       ...(blacklist.密码管理器 ? ['1Password.exe', 'Bitwarden.exe', 'KeePass.exe', 'KeePassXC.exe'] : []),
+      ...customProcesses,
     ],
     exclude_window_titles: [
       ...(blacklist.微信 ? ['微信', 'WeChat'] : []),
+      ...(blacklist.QQ ? ['QQ', 'TIM'] : []),
       ...(blacklist.密码管理器 ? ['密码管理器', 'Password Manager', '1Password', 'Bitwarden', 'KeePass'] : []),
       ...(blacklist.银行网页 ? ['网上银行', '手机银行', '网银', 'Online Banking', 'Internet Banking'] : []),
+      ...customTitles,
     ],
   }
 }
@@ -57,6 +97,8 @@ export function useEvents(notify: Notify, mock: boolean) {
   const [clockRunning, setClockRunning] = useState(false)
   const [mockExclusions, setMockExclusions] = useState(MOCK_EXCLUSIONS)
   const [liveExclusions, setLiveExclusions] = useState(LIVE_EXCLUSIONS)
+  const [mockCustomApps, setMockCustomApps] = useState<string[]>(loadMockCustomApps)
+  const [liveCustomApps, setLiveCustomApps] = useState<string[]>([])
   const [enableAsr, setEnableAsr] = useState(false)
   const [compact, setCompact] = useState(true)
   const compactRef = useRef(compact)
@@ -113,6 +155,25 @@ export function useEvents(notify: Notify, mock: boolean) {
   const attention = useMemo(() => computeAttention(raw), [raw])
   const selected = useMemo(() => events.find((e) => e.event_id === selectedId) ?? null, [events, selectedId])
   const blacklist = mock ? mockExclusions : liveExclusions
+  const customApps = mock ? mockCustomApps : liveCustomApps
+
+  const syncShieldFromBackend = useCallback((shield: PrivacyShieldStatus) => {
+    setLiveExclusions((prev) => {
+      const next = { ...prev }
+      for (const preset of shield.presets) {
+        const app = APP_BY_PRESET_KEY[preset.key]
+        if (app) next[app] = preset.enabled
+      }
+      return next
+    })
+    setLiveCustomApps(shield.custom_apps)
+  }, [])
+
+  const enableAllBlacklist = useCallback(() => {
+    const allOn: Record<BlacklistApp, boolean> = { 微信: true, QQ: true, 密码管理器: true, 银行网页: true }
+    if (mock) setMockExclusions(allOn)
+    else setLiveExclusions(allOn)
+  }, [mock])
 
   const flash = useCallback((id: number) => {
     setFlashId(id)
@@ -357,7 +418,7 @@ export function useEvents(notify: Notify, mock: boolean) {
     try {
       const status = stop
         ? await api.stopRecord(id)
-        : await api.startRecord(id, LIVE_CAPTURE_INTERVAL_SECONDS, exclusionsFor(liveExclusions), enableAsr)
+        : await api.startRecord(id, LIVE_CAPTURE_INTERVAL_SECONDS, exclusionsFor(liveExclusions, liveCustomApps), enableAsr)
       if (current(id)) {
         updateState(status.state)
         if (!stop && status.state === 'recording') notify('info', '本地录制已开始')
@@ -383,9 +444,53 @@ export function useEvents(notify: Notify, mock: boolean) {
 
   const toggleBlacklist = (app: BlacklistApp) => {
     if (operation.current || isActive(recordStateRef.current)) return
+    const currentVal = (mock ? mockExclusions : liveExclusions)[app]
+    const nextVal = !currentVal
     const set = mock ? setMockExclusions : setLiveExclusions
-    set((previous) => ({ ...previous, [app]: !previous[app] }))
+    set((previous) => ({ ...previous, [app]: nextVal }))
+    if (!mock) {
+      void api.updatePrivacyShield({ presets: { [PRESET_KEY_BY_APP[app]]: nextVal } }).then(syncShieldFromBackend).catch(() => {})
+    }
   }
+
+  const addCustomApp = useCallback(async (raw: string) => {
+    if (operation.current || isActive(recordStateRef.current)) return
+    const clean = raw.trim()
+    if (!clean) return
+    if (mock) {
+      setMockCustomApps((prev) => {
+        if (prev.some((item) => item.toLowerCase() === clean.toLowerCase())) return prev
+        const next = [...prev, clean]
+        try { localStorage.setItem(MOCK_CUSTOM_APPS_KEY, JSON.stringify(next)) } catch {}
+        return next
+      })
+      return
+    }
+    try {
+      const shield = await api.addCustomPrivacyApp(clean)
+      syncShieldFromBackend(shield)
+    } catch (error) {
+      notify('error', apiErrorMessage(error))
+    }
+  }, [mock, notify, syncShieldFromBackend])
+
+  const removeCustomApp = useCallback(async (app: string) => {
+    if (operation.current || isActive(recordStateRef.current)) return
+    if (mock) {
+      setMockCustomApps((prev) => {
+        const next = prev.filter((item) => item.toLowerCase() !== app.toLowerCase())
+        try { localStorage.setItem(MOCK_CUSTOM_APPS_KEY, JSON.stringify(next)) } catch {}
+        return next
+      })
+      return
+    }
+    try {
+      const shield = await api.removeCustomPrivacyApp(app)
+      syncShieldFromBackend(shield)
+    } catch (error) {
+      notify('error', apiErrorMessage(error))
+    }
+  }, [mock, notify, syncShieldFromBackend])
 
   const forgetRecent = async () => {
     if (operation.current || isActive(recordStateRef.current)) return
@@ -427,6 +532,15 @@ export function useEvents(notify: Notify, mock: boolean) {
   }
 
   useEffect(() => {
+    if (mock) return
+    let cancelled = false
+    void api.getPrivacyShield().then((shield) => {
+      if (!cancelled) syncShieldFromBackend(shield)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [mock, syncShieldFromBackend])
+
+  useEffect(() => {
     if (mock || !sessionId || loading || operation.current) return
     let cancelled = false
     void api.timeline(sessionId, compact).then((list) => {
@@ -439,7 +553,9 @@ export function useEvents(notify: Notify, mock: boolean) {
     events, loading, loadError, sessions, sessionId, selectSession, revision, hours, forgetPos, setForgetPos,
     selectedId, setSelectedId, selected, flashId, recordState, recordBusy, forgetBusy,
     recording: recordState === 'recording', modeLocked: isActive(recordState) || recordBusy || forgetBusy,
-    elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist, toggleBlacklist, forgetRecent, toggleStar, jumpTo, reload,
+    elapsed, enableAsr, setEnableAsr, compact, setCompact, toggleRecording, blacklist, toggleBlacklist,
+    customApps, addCustomApp, removeCustomApp, syncShieldFromBackend, enableAllBlacklist,
+    forgetRecent, toggleStar, jumpTo, reload,
     refreshFromHardware, attention,
   }
 }

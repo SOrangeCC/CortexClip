@@ -21,8 +21,8 @@ npm run build
 
 - 在本地网页点「体验记忆终端」，再从顶栏切换 Mock / Live。Mock 使用模拟数据，Live 连接本机 `http://127.0.0.1:8000`。连接失败时会显示错误，可在会话栏重试。
 - Live 可选择已有录制或新建会话，执行真实录制启停、记忆包 ZIP 下载和最近五分钟删除。启用隐私盾的前台识别规则后，下次录制会停用音频。后端完成删除后页面才确认结果。
-- 展开「隐私盾」可设置「全局隐私盾」，默认关闭。当前仅保存偏好，采集控制待接入。Mock 保存在浏览器中，Live 的设置由本地服务保存，供所有会话共用。
-- 全局隐私盾接口为 `/api/privacy/global-shield`。用 `GET` 读取，用 `POST` 提交 `{"enabled": true}` 或 `{"enabled": false}`，两者均返回当前保存的 `{"enabled": ...}`。
+- 展开「隐私盾」可开启「全局隐私模式（Gemma 4 12B 本地）」并管理预设软件（`微信` / `QQ` / `密码管理器` / `银行网页`）及「自定义不分析软件」。Live 模式下开启全局隐私模式会自动切换至本地 `llama-server`（Gemma 4 12B）、阻断云端接口并默认启用全部隐私盾预设；Mock 模式下对话召回也会优先尝试调用 `/api/recall/chat`，离线时自动回退本地演示数据。
+- 全局隐私接口包括 `/api/privacy-mode`（完整控制本地 Gemma 4 12B 与云端阻断）、`/api/privacy-shield`（预设与自定义排除列表）以及兼容偏好接口 `/api/privacy/global-shield`（与全局隐私模式双向同步）。
 - 前端依赖的 6 个接口：
   - `GET  /api/sessions/{id}/timeline`
   - `POST /api/sessions/{id}/recall`

@@ -42,6 +42,42 @@ export interface GlobalPrivacyShieldState {
   enabled: boolean
 }
 
+export interface PrivacyShieldPreset {
+  key: string
+  label: string
+  enabled: boolean
+  processes: string[]
+  titles: string[]
+}
+
+export interface PrivacyShieldStatus {
+  presets: PrivacyShieldPreset[]
+  custom_apps: string[]
+  effective_exclude_processes: string[]
+  effective_exclude_window_titles: string[]
+  active_rule_count: number
+}
+
+export interface PrivacyModeStatus {
+  enabled: boolean
+  active_provider: 'local-gemma4' | 'gemini' | string
+  cloud_blocked: boolean
+  model_name: string
+  model_alias: string
+  model_path: string
+  model_exists: boolean
+  mmproj_path: string | null
+  mmproj_exists: boolean
+  vision_supported: boolean
+  audio_supported: boolean
+  llama_server_bin: string
+  endpoint: string
+  server_status: 'ready' | 'starting' | 'stopped' | string
+  managed_by_backend: boolean
+  error: string | null
+  privacy_shield: PrivacyShieldStatus
+}
+
 async function http<T>(path: string, init?: RequestInit, expectedSession?: string, timeoutMs = 4000): Promise<T> {
   const ctrl = new AbortController()
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
@@ -129,6 +165,28 @@ export const api = {
     }
     return http<GlobalPrivacyShieldState>(globalShieldRoute, post({ enabled }))
   },
+  getPrivacyMode: () => http<PrivacyModeStatus>('/api/privacy-mode'),
+  setPrivacyMode: (
+    enabled: boolean,
+    opts?: { auto_start?: boolean; stop_server_on_disable?: boolean },
+  ) =>
+    http<PrivacyModeStatus>(
+      '/api/privacy-mode',
+      post({
+        enabled,
+        auto_start: opts?.auto_start ?? true,
+        stop_server_on_disable: opts?.stop_server_on_disable ?? true,
+      }),
+      undefined,
+      60000,
+    ),
+  getPrivacyShield: () => http<PrivacyShieldStatus>('/api/privacy-shield'),
+  updatePrivacyShield: (payload: { presets?: Record<string, boolean>; custom_apps?: string[] }) =>
+    http<PrivacyShieldStatus>('/api/privacy-shield', post(payload)),
+  addCustomPrivacyApp: (app: string) =>
+    http<PrivacyShieldStatus>('/api/privacy-shield/custom', post({ app })),
+  removeCustomPrivacyApp: (app: string) =>
+    http<PrivacyShieldStatus>('/api/privacy-shield/custom?app=' + encodeURIComponent(app), { method: 'DELETE' }),
 
   sessions: () => http<CaptureSession[]>('/api/sessions'),
   timeline: fetchTimeline,
@@ -136,11 +194,17 @@ export const api = {
   mockRecordTick: (recordedAt?: number) => mockBackend.appendLive(recordedAt),
   mockForgetRecent: (count: number) => mockBackend.forgetRecent(count),
 
-  recall: (context: MemoryContext, text: string) => query(
-    context,
-    id => sessionHttp<RecallResult>(id, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000),
-    () => mockBackend.recall(text),
-  ),
+  recall: async (context: MemoryContext, text: string): Promise<RecallResult> => {
+    if (!context.mock) {
+      if (!context.sessionId) return Promise.reject(new ApiError(404, '请先选择或录制一个会话'))
+      return sessionHttp<RecallResult>(context.sessionId, '/recall', post({ query: text, compact: Boolean(context.compact) }), 45000)
+    }
+    try {
+      return await http<RecallResult>('/api/recall/chat', post({ query: text, events: mockBackend.timeline() }), undefined, 20000)
+    } catch {
+      return mockBackend.recall(text)
+    }
+  },
   star: (context: MemoryContext, eventId: number, starred: boolean) => query(
     context,
     id => sessionHttp<StarResult>(id, '/events/' + eventId + '/star', post({ starred })),

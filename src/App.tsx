@@ -248,9 +248,21 @@ export default function App() {
           <div className="studio-setting-row"><span>数据来源</span><ModeSwitch mock={mock} onChange={changeMode} disabled={ev.modeLocked}/></div>
           <div className="studio-setting-row"><span>界面外观</span><ThemeSwitch theme={theme} onChange={changeTheme}/></div>
           <div className="studio-setting-row"><span>采集隐私</span>
-            <PrivacyShield mock={mock} blacklist={ev.blacklist} onToggle={ev.toggleBlacklist} onForget={ev.forgetRecent}
-              liveSessionId={ev.sessionId} recording={ev.recording || ev.recordBusy || ev.recordState === 'stopping' || ev.recordState === 'indexing'}
-              forgetBusy={ev.forgetBusy} liveLoading={ev.loading || Boolean(ev.loadError)} />
+            <PrivacyShield
+              mock={mock}
+              blacklist={ev.blacklist}
+              onToggle={ev.toggleBlacklist}
+              customApps={ev.customApps}
+              onAddCustomApp={ev.addCustomApp}
+              onRemoveCustomApp={ev.removeCustomApp}
+              onSyncShield={ev.syncShieldFromBackend}
+              onEnableAllBlacklist={ev.enableAllBlacklist}
+              onForget={ev.forgetRecent}
+              liveSessionId={ev.sessionId}
+              recording={ev.recording || ev.recordBusy || ev.recordState === 'stopping' || ev.recordState === 'indexing'}
+              forgetBusy={ev.forgetBusy}
+              liveLoading={ev.loading || Boolean(ev.loadError)}
+            />
           </div>
           {!mock && <div className="studio-session-options">
               <label htmlFor="live-session" className="text-label2">录制会话</label>

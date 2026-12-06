@@ -260,6 +260,7 @@ class PrivacyModeManager:
         self._shield_presets: dict[str, bool] = {
             key: initial_on for key in PRIVACY_SHIELD_PRESETS
         }
+        self._pre_privacy_presets: dict[str, bool] | None = None
         raw_custom = os.environ.get(CUSTOM_APPS_ENV_VAR, "")
         self._custom_apps: list[str] = _normalize_custom_apps(raw_custom.split(",")) if raw_custom else []
         atexit.register(self._cleanup_on_exit)
@@ -493,10 +494,16 @@ class PrivacyModeManager:
                 self._mmproj_override = cleaned_mmproj or None
             if shield_presets is not None or custom_apps is not None:
                 self.update_shield(presets=shield_presets, custom_apps=custom_apps)
+                if shield_presets is not None:
+                    self._pre_privacy_presets = None
             elif enabled and not was_enabled:
                 # Entering Global Privacy Mode defaults all Privacy Shield presets (incl. QQ) ON.
+                self._pre_privacy_presets = dict(self._shield_presets)
                 for key in self._shield_presets:
                     self._shield_presets[key] = True
+            elif not enabled and was_enabled and self._pre_privacy_presets is not None:
+                self._shield_presets = dict(self._pre_privacy_presets)
+                self._pre_privacy_presets = None
 
             self._enabled = bool(enabled)
             self._last_error = ""
@@ -559,6 +566,7 @@ class PrivacyModeManager:
             self._mmproj_override = None
             self._last_error = ""
             self._shield_presets = {key: False for key in PRIVACY_SHIELD_PRESETS}
+            self._pre_privacy_presets = None
             self._custom_apps = []
 
 

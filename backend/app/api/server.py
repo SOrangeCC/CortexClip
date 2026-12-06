@@ -390,6 +390,11 @@ def create_app(root: Path | None = None) -> FastAPI:
             fsutil.write_json(shield_path, body.model_dump())
         except OSError as exc:
             raise HTTPException(500, "无法保存全局隐私盾设置") from exc
+        get_privacy_manager().set_enabled(
+            body.enabled,
+            auto_start=False,
+            stop_server_on_disable=False,
+        )
         return body
 
     @app.get("/api/sessions")
@@ -687,7 +692,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     @app.post("/api/privacy-mode")
     def privacy_mode_update(body: PrivacyModeRequest):
         try:
-            return get_privacy_manager().set_enabled(
+            result = get_privacy_manager().set_enabled(
                 body.enabled,
                 auto_start=body.auto_start,
                 stop_server_on_disable=body.stop_server_on_disable,
@@ -698,6 +703,11 @@ def create_app(root: Path | None = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
+        try:
+            fsutil.write_json(shield_path, {"enabled": bool(body.enabled)})
+        except OSError:
+            pass
+        return result
 
     @app.get("/api/privacy-shield")
     def privacy_shield_status():
